@@ -82,6 +82,66 @@ class Drive:
         self.reset_attempts = 3
         self.diskname = b'VI64 TEST DISK'
         self.diskid = b'64 2A'
+        self.dirs = {}             # folders (SD2IEC/CMD style): path -> files
+        self.cwd = b''             # the current folder (b'': the root)
+
+    # folders: "//dict/:name" names a file in folder DICT from the root,
+    # "/sub/:name" one in a folder of the current folder, and a name
+    # without a path one in the current folder (CD changes it). A
+    # partition number before the path is ignored.
+    def mkdir(self, path):
+        self.dirs.setdefault(bytes(path), {})
+
+    def resolve(self, drivepart):
+        """the folder a name's prefix names, as a path from the root"""
+        p = bytes(drivepart).lstrip(b'0123456789')
+        if p.startswith(b'//'):
+            return p[2:].strip(b'/')
+        if p.startswith(b'/'):
+            rel = p[1:].strip(b'/')
+            return (self.cwd + b'/' + rel).strip(b'/') if rel else self.cwd
+        return self.cwd
+
+    def space(self, drivepart):
+        """the files of the place a name's prefix names, or None (no such folder)"""
+        path = self.resolve(drivepart)
+        if not path:
+            return self.files
+        return self.dirs.get(path)
+
+    def split_place(self, body):
+        """'//dict/:a,b' -> (files of //dict/, b'a,b'); no ':' -> the current folder"""
+        if b':' in body:
+            i = body.index(b':')
+            return self.space(body[:i]), body[i + 1:]
+        return self.space(b''), body
+
+    def folder_command(self, op, arg):
+        """CD and MD (SD2IEC/CMD): arg ':name', '/sub/', '//path/', or
+        the back-arrow (CD: up one folder)"""
+        arg = arg.rstrip(b'\r')
+        if op == 'CD' and arg in (b'\x5f', b':\x5f'):
+            self.cwd = self.cwd.rpartition(b'/')[0]
+            self.ok(); return
+        if arg.startswith(b'//'):
+            path = arg[2:].strip(b'/')
+        elif arg.startswith(b':') or arg.startswith(b'/'):
+            rel = arg[1:].strip(b'/')
+            path = (self.cwd + b'/' + rel).strip(b'/')
+        else:
+            self.set_err(30, b'syntax error'); return
+        if op == 'CD':
+            if path and path not in self.dirs:
+                self.set_err(39, b'path not found'); return
+            self.cwd = path
+        else:
+            parent = path.rpartition(b'/')[0]
+            if not path or (parent and parent not in self.dirs):
+                self.set_err(39, b'path not found'); return
+            if path in self.dirs:
+                self.set_err(63, b'file exists'); return
+            self.dirs[path] = {}
+        self.ok()
 
     # error channel
     def set_err(self, code, msg, t=0, s=0):
@@ -132,11 +192,14 @@ class Drive:
 
     def free_blocks(self):
         used = sum(self.blocks(f) for f in self.files.values())
+        used += sum(self.blocks(f) for d in self.dirs.values() for f in d.values())
         return max(0, self.total_blocks - used)
 
     def listing(self, raw):
         pat = raw[1:]
+        files = self.space(b'')
         if b':' in pat:
+            files = self.space(pat[:pat.index(b':')]) or {}
             pat = pat[pat.index(b':') + 1:]
         if b'=' in pat:
             pat = pat[:pat.index(b'=')]
@@ -156,7 +219,7 @@ class Drive:
             out.extend(text)
             out.append(0)
         line(0, b'\x12"' + self.diskname.ljust(16) + b'" ' + self.diskid)
-        for name, f in self.files.items():
+        for name, f in files.items():
             if not match(name):
                 continue
             n = self.blocks(f)
@@ -180,14 +243,18 @@ class Drive:
             if self.dir_fail:
                 self.set_err(70, b'no channel'); self.ch[sa] = Channel('BAD', raw); return
             self.stats['dir_reads'] += 1
+            pat = bytes(raw[1:])
+            if b':' in pat and self.space(pat[:pat.index(b':')]) is None:
+                self.set_err(39, b'path not found'); self.ch[sa] = Channel('BAD', raw); return
             c = Channel('DIR', raw, DFile('PRG', self.listing(bytes(raw))))
             self.ch[sa] = c
             self.ok()
             return
         replace, drivepart, name, ftype, mode, reclen = self.parse_name(raw)
-        if any(c in name for c in b'*?'):
-            pass
-        f = self.files.get(name)
+        files = self.space(drivepart)
+        if files is None:
+            self.set_err(39, b'path not found'); self.ch[sa] = Channel('BAD', name); return
+        f = files.get(name)
         if sa in (0, 1):
             mode = 'r' if sa == 0 else 'w'
         if ftype == 'REL' or (ftype is None and f is not None and f.type == 'REL' and mode is None):
@@ -197,7 +264,7 @@ class Drive:
                 f = DFile('REL', reclen=reclen)
                 per_block = max(1, 254 // reclen)
                 f.records = [bytearray([0xff] + [0] * (reclen - 1)) for _ in range(per_block)]
-                self.files[name] = f
+                files[name] = f
             elif f.type != 'REL':
                 self.set_err(64, b'file type mismatch'); self.ch[sa] = Channel('BAD', name); return
             elif reclen is not None and reclen != f.reclen:
@@ -222,6 +289,7 @@ class Drive:
                 self.set_err(63, b'file exists'); self.ch[sa] = Channel('BAD', name); return
             c = Channel('SEQW', name, None, mode, replace, drivepart)
             c.ftype = ftype or 'SEQ'
+            c.files = files
             if mode == 'a' and f is not None:
                 c.wbuf = bytearray(f.data)
             self.ch[sa] = c
@@ -248,7 +316,7 @@ class Drive:
             if self.enforce_space and self.blocks(nf) > self.free_blocks():
                 self.set_err(72, b'disk full')
                 return
-            self.files[c.name] = nf
+            c.files[c.name] = nf
         if c.kind == 'REL':
             self.flush_rel(c)
 
@@ -277,28 +345,32 @@ class Drive:
                 self.ok()
             return
         if op in (0x53, 0xd3):  # S
-            body = cmd[1:]
-            if b':' in body:
-                body = body[body.index(b':') + 1:]
+            files, body = self.split_place(cmd[1:])
+            if files is None:
+                self.set_err(39, b'path not found'); return
             body = body.rstrip(b'\r')
             n = 0
             for name in body.split(b','):
-                if name in self.files:
-                    del self.files[name]; n += 1
+                if name in files:
+                    del files[name]; n += 1
             self.set_err(1, b'files scratched', n, 0)
             return
         if op in (0x52, 0xd2):  # R:new=old
-            body = cmd[1:].rstrip(b'\r')
-            if b':' in body:
-                body = body[body.index(b':') + 1:]
+            files, body = self.split_place(cmd[1:].rstrip(b'\r'))
+            if files is None:
+                self.set_err(39, b'path not found'); return
             if b'=' not in body:
                 self.set_err(34, b'syntax error'); return
             new, old = body.split(b'=', 1)
-            if old not in self.files:
+            if b':' in old:             # "R0:new=0:old": the old name's own place
+                ofiles, old = self.split_place(old)
+                if ofiles is not files:
+                    self.set_err(30, b'syntax error'); return
+            if old not in files:
                 self.set_err(62, b'file not found'); return
-            if new in self.files:
+            if new in files:
                 self.set_err(63, b'file exists'); return
-            self.files[new] = self.files.pop(old)
+            files[new] = files.pop(old)
             self.ok(); return
         if op == 0x55 and len(cmd) > 1 and cmd[1] in (0x4a, 0x49, 0x3a, 0xca, 0xc9):
             # UJ / UI: drive reset. Open channels are dropped; for a while
@@ -306,6 +378,9 @@ class Drive:
             self.ch = {}
             self.busy = self.reset_attempts
             self.set_err(73, b'cbm dos v2.6 1541 sim')
+            return
+        if len(cmd) >= 2 and op in (0x43, 0xc3, 0x4d, 0xcd) and cmd[1] in (0x44, 0xc4):  # CD, MD
+            self.folder_command('CD' if op in (0x43, 0xc3) else 'MD', cmd[2:])
             return
         if op in (0x49, 0x55, 0x56):  # I, U, V
             self.ok(); return
@@ -419,11 +494,11 @@ class Drive:
         return 0x0d, True, True
 
     # helpers for tests
-    def put_seq(self, name, data):
-        self.files[name] = DFile('SEQ', data)
+    def put_seq(self, name, data, path=None):
+        (self.files if path is None else self.dirs.setdefault(path, {}))[name] = DFile('SEQ', data)
 
-    def get(self, name):
-        f = self.files.get(name)
+    def get(self, name, path=None):
+        f = (self.files if path is None else self.dirs.get(path, {})).get(name)
         return None if f is None else (bytes(f.data) if f.type != 'REL' else f)
 
 
@@ -472,6 +547,11 @@ class C64:
         self.ioimg = None
         self.io_in = True
         self.mem[0xe000:0x10000] = bytes([ROM_BYTE]) * 0x2000
+        # BASIC ROM at $A000 while LORAM and HIRAM are both set: reads see
+        # ROM_BYTE, writes go to the RAM underneath (kept in self.basram)
+        self.basram = bytearray(0x2000)
+        self.basic_in = True
+        self.mem[0xa000:0xc000] = bytes([ROM_BYTE]) * 0x2000
         # open I/O2 area reads as $FF unless a REU answers
         self.mem[0xdf00:0xe000] = b'\xff' * 0x100
         self.reu = bytearray(reu_size) if reu_size else None
@@ -513,6 +593,17 @@ class C64:
                 else:
                     self.mem[0xe000:0x10000] = self.hiram
                 self.kernal_in = vis
+            bas = (v & 3) == 3
+            if bas != self.basic_in:
+                if bas:
+                    self.basram[:] = self.mem[0xa000:0xc000]
+                    self.mem[0xa000:0xc000] = bytes([ROM_BYTE]) * 0x2000
+                else:
+                    self.mem[0xa000:0xc000] = self.basram
+                self.basic_in = bas
+            return
+        if 0xa000 <= a < 0xc000 and self.basic_in:
+            self.basram[a - 0xa000] = v
             return
         if 0xdf00 <= a < 0xe000 and self.io_in:
             if self.reu is not None and a <= 0xdf0a:
@@ -533,6 +624,12 @@ class C64:
         """n bytes of the RAM under the I/O area from address a."""
         if self.io_in:
             return bytes(self.ioram[a - 0xd000:a - 0xd000 + n])
+        return bytes(self.mem[a:a + n])
+
+    def under_basic(self, a, n):
+        """n bytes of the RAM under the BASIC ROM from address a."""
+        if self.basic_in:
+            return bytes(self.basram[a - 0xa000:a - 0xa000 + n])
         return bytes(self.mem[a:a + n])
 
     def under_kernal(self, a, n):
@@ -978,7 +1075,7 @@ def build_optab():
     def st(reg, mode):
         def f(s):
             a = mode(s)
-            if a < 2 or a >= 0xdf00:
+            if a < 2 or a >= 0xdf00 or (s.basic_in and 0xa000 <= a < 0xc000):
                 s.store(a, getattr(s, reg))
             else:
                 s.mem[a] = getattr(s, reg)
@@ -1022,7 +1119,7 @@ def build_optab():
             def f(s):
                 a = mode(s)
                 v = fn(s, s.mem[a])
-                if a < 2 or a >= 0xdf00:
+                if a < 2 or a >= 0xdf00 or (s.basic_in and 0xa000 <= a < 0xc000):
                     s.store(a, v)
                 else:
                     s.mem[a] = v

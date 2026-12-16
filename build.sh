@@ -17,7 +17,8 @@
 # along with this program (the file COPYING).  If not, see
 # <https://www.gnu.org/licenses/>.
 
-# builds out/vi64.asm (single file), out/vi64.prg, out/vi64help.seq, out/vi64.d64
+# builds out/vi64.asm (single file), out/vi64.prg, out/vi64help.seq, out/vi64.d64,
+# and the companion tools out/slice.prg, out/splice.prg, out/spell.prg, out/dict.prg
 
 cd "$(dirname "$0")"
 mkdir -p out
@@ -50,7 +51,7 @@ python3 tools/acmelite.py out/vi64_ring64.asm out/vi64_ring64.prg out/vi64_ring6
 # companion tools: SLICE and SPLICE
 for t in slice splice; do
   cat src/tools/t_head.asm src/tools/$t.asm src/tools/t_common.asm > out/$t.asm
-  python3 tools/acmelite.py out/$t.asm out/$t.prg out/$t.sym > /dev/null || exit 1
+  python3 tools/acmelite.py out/$t.asm out/$t.prg out/$t.sym > out/$t.log || { cat out/$t.log; exit 1; }
   python3 - "$t" <<'PY'
 import sys
 t = sys.argv[1]
@@ -60,4 +61,33 @@ assert v('vars_end') <= v('DATA_BUF'), "%s: variables run into the buffer" % t
 print("%s: code $0801-$%04x, variables end $%04x" % (t, v('common_end') - 1, v('vars_end') - 1))
 PY
 done
-python3 tools/mkd64.py out/vi64.d64 "vi64 v1" "64" out/vi64.prg:vi64:prg out/vi64help.seq:vi64help:seq out/slice.prg:slice:prg out/splice.prg:splice:prg
+# companion tools: SPELL and DICT (with the dictionary routines, t_dict.asm)
+for t in spell dict; do
+  [ -f src/tools/$t.asm ] || continue
+  cat src/tools/t_head.asm src/tools/$t.asm src/tools/t_dict.asm src/tools/t_common.asm > out/$t.asm
+  python3 tools/acmelite.py out/$t.asm out/$t.prg out/$t.sym > out/$t.log || { cat out/$t.log; exit 1; }
+  python3 - "$t" <<'PY'
+import sys
+t = sys.argv[1]
+syms = dict(l.strip().split(' = ') for l in open('out/%s.sym' % t))
+v = lambda k: int(syms[k][1:], 16)
+vi = dict(l.strip().split(' = ') for l in open('out/vi64.sym'))
+assert int(vi['CHAIN_LISTS_END'][1:], 16) <= v('DICT_PLACE'), "vi64's chain lists reach the dictionary's place"
+assert v('DICT_PLACE') + v('PB_SIZE') <= int(vi['CPU_NMI_VECTOR'][1:], 16), "the dictionary's place reaches the CPU vectors"
+if t == 'spell':
+    assert v('heap_start') >= v('program_vars_end'), "spell: variables run into the word table"
+    assert v('HEAP_END') - v('heap_start') >= 0x6000, "spell: word table below 24 KB"
+else:
+    assert v('text_start') >= v('program_vars_end'), "dict: variables run into the word list"
+print("%s: code $0801-$%04x, variables end $%04x" % (t, v('common_end') - 1, v('program_vars_end') - 1))
+PY
+done
+# test build: SPELL with a word table of 768 bytes (exercises the rounds of letters)
+if [ -f out/spell.asm ]; then
+  sed 's/^HEAP_END     = HASH_LOW /HEAP_END     = heap_start+768 /' out/spell.asm | sed 's/^!to "spell.prg"/!to "spell_small.prg"/' > out/spell_small.asm
+  grep -q '^HEAP_END     = heap_start+768' out/spell_small.asm || { echo "spell_small: HEAP_END not found"; exit 1; }
+  python3 tools/acmelite.py out/spell_small.asm out/spell_small.prg out/spell_small.sym > /dev/null || exit 1
+fi
+extra=""
+for t in spell dict; do [ -f out/$t.prg ] && extra="$extra out/$t.prg:$t:prg"; done
+python3 tools/mkd64.py out/vi64.d64 "vi64 v1" "64" out/vi64.prg:vi64:prg out/vi64help.seq:vi64help:seq out/slice.prg:slice:prg out/splice.prg:splice:prg $extra

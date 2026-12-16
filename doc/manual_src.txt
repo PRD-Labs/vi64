@@ -316,6 +316,8 @@ Two small programs on the vi64 disk cut a big SEQ file into parts and join the p
 
 Names work as in vi64: 3:notes, //dir/:notes, #9 notes. An empty line or <- returns to BASIC.
 
+Disk commands work at the prompts too, to go where the files are. As at vi64's file prompt, @cmd sends a command to the drive and shows its answer: @cd//letters, @cp3, @md:dict. @ alone shows the drive's status, and @$ lists the directory, such as @$*.vr; RUN/STOP stops a long listing. After @cd or @cp the next name is looked up in the new folder or partition. #9 alone switches to drive 9, and #9 @cd//letters does both at once.
+
 The parts on: question says where the parts are. The whole file stays where you named it.
 
 > RETURN     next to the file
@@ -341,6 +343,77 @@ RUN/STOP stops either program. SLICE then deletes the part it was writing: run i
 
 On a small disk, free a part's cache when you have finished with it: :w, then :@s:notes01.vr
 
+# Spell and dict
+
+Two more programs on the vi64 disk check spelling against a dictionary that you build up yourself. SPELL checks a file and puts your corrections into its vi64 cache. DICT shows the dictionary a letter at a time, and adds, changes and removes words.
+
+The dictionary is a folder, a disk or a partition of SEQ files named a to z, one word to a line, in small letters. It starts empty. Make the folder with your drive's command, for example @md:dict at the dictionary: prompt on an SD2IEC or CMD drive, then answer //dict/:. Disk commands work at SPELL's and DICT's prompts as at SLICE's; at dictionary: delete the place offered first.
+
+> LOAD"SPELL",8
+> RUN
+> dictionary: #10 //dict/:
+> file to check: notes
+
+The dictionary's place is typed like SLICE's parts on: answer: #10, #10 //dict/:, #9 3:, 3//path/dict/: for partition 3 and folder /path/dict, or //dict/: on the program's drive. An empty answer means the drive the program was loaded from. The colon at the end may be left out here: 3//path/dict is taken as 3//path/dict/:.
+
+The place is kept in memory until the C64 is switched off; vi64, SLICE, SPLICE and BASIC leave it alone. The next time, SPELL or DICT offers it: press RETURN to take it, or change it. So the dictionary stays where it is while the files you check can be anywhere.
+
+Words are letters and apostrophes, such as don't, starting with a letter, up to 31 characters. Case does not matter: The and THE match the. Words with digits such as c64, words of one letter and longer words are not checked. Hyphens and other characters separate words.
+
+SPELL works on the file's vi64 cache, so it checks the text as it is in vi64, unsaved edits included. Open the file in vi64 and quit with :q first. SPELL refuses a file without a cache, and a cache vi64 did not close cleanly.
+
+It reads the file, looks up its words, finds close words in the dictionary for those it does not know, and then shows each unknown word reversed in its line, with the line number and up to four suggestions:
+
+> unknown: Teh
+> 1 the
+> 2 tea
+> 3 ten
+
+> 1 to 4  change it to that one
+> SHIFT+1 to 4: and everywhere
+> RETURN  skip it here
+> s       skip it everywhere
+> a       add it to the dictionary
+> SHIFT+A add every unknown word
+> c       change it here
+> r       change it everywhere
+> q       stop (back-arrow too)
+
+- Suggestions are words one or two edits away: a letter put in, taken out or changed, or two neighbours swapped. Words of four letters or fewer get only words one edit away. A swap comes first, then one other edit, then two.
+- They come from the letter the word starts with and the letter of its second character, so hte finds the, but kat does not find cat.
+- A suggestion takes the word's capitals: Teh becomes The.
+- c and r offer the word to edit; back-arrow cancels. r and SHIFT with a number change every later one the same way without asking.
+- SHIFT+A asks first. It is the quick way to fill an empty dictionary from a file you trust.
+- A change cannot make a line longer than 240 characters.
+- Words you add are written to their letters' files at the end, and when you stop.
+
+The corrections go into the cache as vi64 would write them. vi64 then opens the file with [modified]: :w saves the corrections to the file, and :e! throws them away along with any other unsaved edits. If the power fails while SPELL writes, vi64 shows [unclean cache].
+
+SPELL keeps the file's different words in a table of about 1,700 words. A file with more is checked in rounds of letters, such as a to m and then n to z, reading the file again for each round. For the suggestions it reads the letters of the unknown words once more.
+
+> LOAD"DICT",8
+> RUN
+> dictionary: #10 //dict/:
+> letter: s
+
+DICT shows the letter's words in order, 21 to a screen, with the word at the cursor reversed:
+
+> CRSR    the next or last word
+> + -     a screen on or back
+> HOME    the first word
+> /       find a word or its start
+> a       add a word
+> c       change the word
+> d       remove the word
+> l       another letter
+> q       quit (back-arrow too)
+
+A word you add goes to its own letter, and DICT moves there. A changed letter is written when you pick another letter and when you quit: to dict.tmp, which then replaces it. DICT puts a letter in order, in small letters and without doubles, and writes it back that way. SPELL adds words at the end of a file, out of order; checking does not need the order.
+
+DICT shows a letter of up to 4,096 words. SPELL checks against a letter of any size.
+
+With an REU, both programs keep the letters they read in it, so the next run reads them from there: a 512 KB REU holds about 50,000 words. A letter whose file changed size since then is read from the disk again. vi64 uses the whole REU for itself, so after vi64 has run the dictionary is read from the disk again. Without an REU, SPELL reads each letter's file it needs once per round.
+
 # Quick reference
 
 > MOVE  h j k l w b e 0 $ gg G H M L
@@ -353,9 +426,10 @@ On a small disk, free a part's cache when you have finished with it: :w, then :@
 > SUB   :s/a/b/g :%s/a/b/g
 > DISK  :@cmd, or @cmd at file:
 > PARTS SLICE and SPLICE programs
+> WORDS SPELL and DICT programs
 > KEYS  back-arrow = escape
 >       CTRL+V = store any key
 
 # License
 
-vi64, SLICE and SPLICE: copyright (C) 2026 the vi64 authors. They are free software: you can redistribute them and change them under the terms of the GNU General Public License, version 3 or (at your option) any later version. They come with NO WARRANTY. The full license is in the file COPYING that comes with the source.
+vi64, SLICE, SPLICE, SPELL and DICT: copyright (C) 2026 the vi64 authors. They are free software: you can redistribute them and change them under the terms of the GNU General Public License, version 3 or (at your option) any later version. They come with NO WARRANTY. The full license is in the file COPYING that comes with the source.

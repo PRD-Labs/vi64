@@ -241,9 +241,21 @@ print_counter
 ; and the back-arrow key cancels it. Returns with carry set if cancelled.
 !zone read_line
 read_line
-        stx input_max
         lda #0
-        sta input_len
+        sta input_len           ; nothing typed yet (and on into read_line_edit)
+; The same, but input_buf already holds input_len characters: they are
+; shown first, and can be deleted and added to.
+read_line_edit
+        stx input_max
+        ldy #0
+        ; show the characters already there, one by one
+.show_given
+        cpy input_len
+        beq .show_cursor        ; all shown
+        lda input_buf,y
+        jsr KERNAL_CHROUT       ; ROM: show the character
+        iny
+        bne .show_given         ; the next one
         ; act on one key after another until RETURN or the back-arrow
 .show_cursor
         lda #0
@@ -516,6 +528,207 @@ parse_file_spec
         jsr print               ; say what a name may contain
         sec                     ; report: a bad entry
         rts
+
+;---------------------------------------------------------------- disk commands
+; At a prompt: is the typed line a disk command? As at vi64's file prompt,
+; "@cmd" sends cmd to the drive, exactly as typed, and shows its answer
+; ("@cd//letters", "@cp3", "@md:dict"); "@" alone shows its status; and,
+; as with the DOS wedge, "@$" lists its directory ("@$*.vr"). The drive is
+; the one in use (device), or one typed first ("#9 @cd//dict"), which is
+; then the one in use. Blanks around the "@" do not count. Returns with
+; carry set if the line was a command (the prompt is then asked again).
+!zone disk_command
+disk_command
+.drive        = scratch_word    ; the drive the command goes to
+.drive_digits = scratch_b
+.digit        = scratch_a
+.max_digits   = 2               ; drive numbers have one or two digits
+        lda device
+        sta .drive
+        ldx #0
+        jsr skip_blanks         ; blanks before it do not count
+        cpx input_len
+        beq .not_command        ; an empty line
+        lda input_buf,x
+        cmp #PET_HASH
+        bne .at_sign            ; no drive number first
+        inx
+        lda #0
+        sta .drive
+        sta .drive_digits
+        ; read the digits of the drive number
+.drive_digit
+        cpx input_len
+        beq .drive_end          ; the end of the line
+        lda input_buf,x
+        sec
+        sbc #PET_ZERO
+        cmp #DIGITS_IN_BASE
+        bcs .drive_end          ; not a digit: the number has ended
+        ldy .drive_digits
+        cpy #.max_digits
+        bcs .not_command        ; a third digit: not a drive (parse_file_spec says so)
+        sta .digit
+        lda .drive              ; drive = drive * 10 + digit
+        asl
+        asl
+        adc .drive
+        asl
+        adc .digit
+        sta .drive
+        inc .drive_digits
+        inx
+        bne .drive_digit        ; on to the next character (always taken)
+.drive_end
+        lda .drive_digits
+        beq .not_command        ; "#" without a number
+        lda .drive
+        cmp #DRIVE_FIRST
+        bcc .not_command        ; not a disk drive (parse_file_spec says so)
+        cmp #DRIVE_LAST+1
+        bcs .not_command        ; not a disk drive
+        jsr skip_blanks         ; blanks after the number
+        cpx input_len
+        beq .not_command        ; "#9" alone: a drive for the next name
+.at_sign
+        lda input_buf,x
+        cmp #PET_AT
+        beq .command            ; a command
+.not_command
+        clc                     ; report: not a command
+        rts
+.command
+        inx                     ; past the "@"
+        jsr skip_blanks         ; and blanks after it
+        stx .command_at
+        lda .drive              ; that drive is the one in use now
+        sta device
+        cmp shown_device
+        beq .same_drive         ; the one shown
+        sta shown_device
+        jsr show_drive          ; show the new one
+.same_drive
+        lda #LF_CMD             ; talk to it on the command channel
+        sta command_file
+        jsr open_command_channel ; (closed first, if open on another drive)
+        bcs .done               ; no drive answers (the message is printed)
+        ldx .command_at
+        cpx input_len
+        beq .status             ; "@" alone: the status
+        lda input_buf,x
+        cmp #DOS_DIRECTORY
+        beq .listing            ; "@$": the directory
+        jsr dos_text_clear      ; the command, the rest of the line as typed
+        ldy .command_at
+        ; copy it character by character
+.copy   cpy input_len
+        beq .send               ; all of it
+        lda input_buf,y
+        jsr dos_text_add        ; (Y is kept)
+        iny
+        bne .copy               ; the next (always taken)
+.send   jsr send_command        ; send it, and read the answer
+        bcs .no_answer          ; no answer
+        jsr print_drive_status  ; the drive's answer
+        sec                     ; report: a command
+        rts
+.status jsr read_drive_status   ; the drive's status
+        bcs .no_answer          ; no answer
+        jsr print_drive_status  ; shown
+        sec                     ; report: a command
+        rts
+.listing
+        jsr list_directory      ; list it
+.done   sec                     ; report: a command
+        rts
+.no_answer
+        ldx #<m_no_device
+        ldy #>m_no_device
+        jsr print               ; no drive answers
+        sec                     ; report: a command
+        rts
+.command_at = scratch_c         ; where the command starts in the line
+
+; List the directory of the current drive: the name is the rest of the
+; typed line from X on ("$", or "$" and a pattern or path), sent as it
+; is. Each line shows the size in blocks and the rest, as BASIC's LIST
+; shows it; RUN/STOP stops the listing. A drive error is shown after it.
+!zone list_directory
+list_directory
+.link_low = scratch_word        ; first byte of a line's link
+        jsr dos_text_clear      ; the name: the rest of the line
+        txa
+        tay
+        ; copy it character by character
+.copy   cpy input_len
+        beq .copied             ; all of it
+        lda input_buf,y
+        jsr dos_text_add        ; (Y is kept)
+        iny
+        bne .copy               ; the next (always taken)
+.copied lda #LF_DIR
+        jsr open_file           ; open the listing
+        bcc .opened             ; open
+        rts                     ; not possible (the reason is printed)
+.opened ldx #LF_DIR
+        jsr KERNAL_CHKIN        ; ROM: read from the listing
+        lda #0
+        sta IO_STATUS
+        jsr KERNAL_CHRIN        ; ROM: skip the listing's load address
+        jsr KERNAL_CHRIN        ; ROM: (its second byte)
+        ; one line after another: a link (0 after the last line), the size
+        ; in blocks, and the text, which ends with a 0
+.next_line
+        jsr KERNAL_CHRIN        ; ROM: the link
+        sta .link_low
+        jsr KERNAL_CHRIN        ; ROM: (its second byte)
+        ora .link_low
+        beq .listed             ; a 0 link: no more lines
+        lda IO_STATUS
+        bne .listed             ; the listing ended early, or failed
+        jsr KERNAL_CHRIN        ; ROM: the size in blocks
+        sta number
+        jsr KERNAL_CHRIN        ; ROM: (its second byte)
+        sta number+1
+        lda #0
+        sta number+2
+        jsr KERNAL_CLRCHN       ; ROM: to the screen
+        lda #0                  ; no minimum width
+        jsr print_number        ; the size
+        jsr space               ; a blank
+        ldx #LF_DIR
+        jsr KERNAL_CHKIN        ; ROM: read from the listing again
+        ; the text, character by character, up to its 0
+.next_char
+        jsr KERNAL_CHRIN        ; ROM: a character
+        tay
+        beq .line_end           ; the 0 at the end of the line
+        jsr KERNAL_CLRCHN       ; ROM: to the screen
+        tya
+        jsr KERNAL_CHROUT       ; ROM: show it
+        ldx #LF_DIR
+        jsr KERNAL_CHKIN        ; ROM: read from the listing again
+        lda IO_STATUS
+        beq .next_char          ; more of the line
+        bne .listed             ; (always taken) the listing ended or failed
+.line_end
+        jsr KERNAL_CLRCHN       ; ROM: to the screen
+        jsr newline             ; the line ends
+        jsr KERNAL_STOP         ; ROM: is RUN/STOP down?
+        beq .listed             ; yes: no more
+        ldx #LF_DIR
+        jsr KERNAL_CHKIN        ; ROM: read from the listing again
+        lda IO_STATUS
+        beq .next_line          ; more lines
+.listed jsr KERNAL_CLRCHN       ; ROM: back to keyboard and screen
+        lda #LF_DIR
+        jsr KERNAL_CLOSE        ; ROM: close the listing
+        jsr read_drive_status   ; how did it go?
+        bcs .done               ; no answer
+        cmp #DOS_FIRST_ERROR
+        bcc .done               ; fine
+        jmp print_drive_status  ; an error: show it (returning from there)
+.done   rts
 
 ;---------------------------------------------------------------- names and commands
 ; The text sent to the drive (a file name for OPEN, or a command) is
@@ -1618,6 +1831,8 @@ ask_whole_file
         ldx #INPUT_MAX
         jsr read_line           ; let the user type the answer
         bcs .quit               ; cancelled
+        jsr disk_command        ; a disk command?
+        bcs .ask_again          ; yes: done; ask again
         lda #FILE_NAME_MAX
         sta name_max
         jsr parse_file_spec     ; take the answer apart
@@ -1671,6 +1886,15 @@ ask_parts_place
         jmp quit                ; cancelled: leave the program
 .parse  lda file_place+PLACE_DEVICE ; the whole file's drive, unless "#n" is typed
         sta device
+        jsr disk_command        ; a disk command?
+        bcc .not_command        ; no
+        ldx #0                  ; yes: done; the whole file's place again
+        jsr select_place        ; (its command channel, for what follows)
+        lda #LF_CMD             ; (open on its drive again)
+        sta command_file
+        jsr open_command_channel ; (the file's drive answered before)
+        jmp .ask_again          ; and ask again
+.not_command
         lda #PARTS_NAME_MAX
         sta name_max
         lda #1                  ; a prefix without a name is fine here

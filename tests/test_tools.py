@@ -632,6 +632,84 @@ def t_two_stop():
     eq(got(d9, 's01'), None, 'the part being written deleted on drive 9')
     check(t.closed(), 'closed (2)')
 
+# ------------------------------------------------------------------ disk commands
+def cmds_sent(d):
+    return [l[1] for l in d.log if l[0] == 'cmd' and l[1][:1] not in (b'P',)]
+
+
+def t_at_commands_at_the_file_prompt():
+    d = Drive()
+    seq(d, 'junk', b'x' * 300)
+    t = Tool('slice', d)
+    t.keys('@{ret}')
+    check('00,ok,00,00' in t.text().lower() or '00,' in t.text(), 'the status: ' + t.text())
+    t.keys('@s:junk{ret}')
+    check(got(d, 'junk') is None, 'scratched')
+    check(b'S:JUNK' in cmds_sent(d), 'sent as typed: %r' % cmds_sent(d))
+    check('01,' in t.text(), 'its answer shown: ' + t.text())
+    t.keys('  @  zap{ret}')
+    check(b'ZAP' in cmds_sent(d), 'blanks around @ skipped: %r' % cmds_sent(d))
+    check('31,' in t.text(), 'an error shown: ' + t.text())
+    check(not t.done, 'still asking')
+    t.keys('{ret}')
+    check(t.done, 'an empty line leaves')
+    check(t.closed(), 'closed')
+
+
+def t_at_cd_and_listing():
+    """@cd into a folder, @$ to see what is there, and the file is found
+    there; the parts go next to it"""
+    d = Drive()
+    d.mkdir(P('docs'))
+    d.put_seq(P('notes'), lines(25), path=P('docs'))
+    d.put_seq(P('other'), lines(3))
+    t = Tool('slice', d)
+    t.keys('@$*{ret}')
+    check('"other"' in t.text() and '"notes"' not in t.text(), 'the root listed: ' + t.text())
+    t.keys('@cd//docs{ret}@${ret}')
+    check('"notes"' in t.text(), 'the folder listed: ' + t.text())
+    t.keys('notes{ret}{ret}10{ret}')
+    check(t.done, 'sliced: ' + t.text())
+    eq(sorted(d.dirs[P('docs')]), [P('notes'), P('notes01'), P('notes02'), P('notes03')], 'parts in the folder')
+    check(t.closed(), 'closed')
+
+
+def t_at_listing_stop_and_error():
+    d = Drive()
+    for i in range(30):
+        seq(d, 'f%02d' % i, b'x')
+    t = Tool('slice', d)
+    t.m.stop_pressed = True                     # RUN/STOP stops the listing,
+    t.keys('@${ret}')
+    check('vi64 test disk' in t.text() and '"f29"' not in t.text(), 'stopped early: ' + t.text())
+    check(not t.done, 'not the program')
+    t.keys('@$//nothere/:*{ret}')
+    check('39,' in t.text(), 'an error after the listing: ' + t.text())
+    t.keys('{ret}')
+    check(t.closed(), 'closed')
+
+
+def t_at_other_drive():
+    d8, d9 = two()
+    d9.mkdir(P('p'))
+    seq(d8, 'n', lines(20))
+    t = Tool('slice', d8, more=[d9])
+    t.keys('#9 @cd//p{ret}')
+    check('drive 9' in t.text(), 'drive 9 shown: ' + t.text())
+    eq(d9.cwd, P('p'), 'drive 9 is in //p now')
+    t.keys('#8{ret}n{ret}')
+    t.keys('@md:x{ret}')                        # at "parts on:": the file's drive
+    eq(sorted(d8.dirs), [P('x')], 'made on drive 8')
+    t.keys('#9{ret}10{ret}')
+    check(t.done, 'sliced')
+    eq(sorted(d9.dirs[P('p')]), [P('n01'), P('n02')], 'parts in the folder drive 9 went to')
+    t = Tool('slice', d8)
+    t.keys('#12 @i{ret}')
+    check('device not present' in t.text(), t.text())
+    t.keys('{ret}')
+    check(t.closed(), 'closed')
+
+
 ALL = [v for k, v in sorted(globals().items()) if k.startswith('t_')]
 if __name__ == '__main__':
     sel = sys.argv[1:]

@@ -17,7 +17,7 @@
 ; <https://www.gnu.org/licenses/>.
 ;
 ;======================================================================
-; SLICE / SPLICE: companion tools for vi64 - the names of everything
+; SLICE, SPLICE, SPELL, DICT: companion tools for vi64 - the names of everything
 ; outside the program (ROM routines, system variables, character codes,
 ; drive conventions). This file is assembled first, so every name below
 ; is known before it is used.
@@ -38,6 +38,7 @@ KERNAL_CHRIN   = $ffcf          ; read one byte from the input file
 KERNAL_CHROUT  = $ffd2          ; write one byte to the output file (screen)
 KERNAL_GETIN   = $ffe4          ; take one key from the keyboard buffer
 KERNAL_STOP    = $ffe1          ; is the RUN/STOP key held down?
+KERNAL_PLOT    = $fff0          ; read or set the cursor's row (X) and column (Y)
 
 ;---------------------------------------------------------------- system variables
 ; Variables the KERNAL keeps in zero page (its own names in brackets).
@@ -63,11 +64,51 @@ string_ptr      = $22           ; a message being printed or a name being built
 data_ptr        = $fb           ; position in the data buffer
 data_end        = $fd           ; end of the run of data to write
 
+; SPELL and DICT need more pointers: they use BASIC's floating-point
+; work bytes, which BASIC sets up afresh for each calculation, so they
+; are free while our SYS runs.
+src_ptr         = $57           ; where bytes are copied or compared from
+dst_ptr         = $59           ; where bytes are copied to
+word_ptr        = $5b           ; a word being looked at
+entry_ptr       = $5d           ; an entry of SPELL's word table, or of DICT's list
+link_ptr        = $5f           ; the link that leads to an entry
+screen_ptr      = $61           ; a place on the screen
+heap_ptr        = $63           ; where the next entry of SPELL's word table goes
+window_ptr      = $65           ; a place in the dictionary window, or in DICT's text
+
 ;---------------------------------------------------------------- memory
 BASIC_START     = $0801         ; where a BASIC program (and our stub) begins
 BASIC_TOKEN_SYS = $9e           ; the SYS keyword in a BASIC line
-DATA_BUF        = $2000         ; 32 KB buffer for the file data,
-DATA_BUF_END    = $a000         ; up to the BASIC ROM
+DATA_BUF        = $2200         ; 31.5 KB buffer for the file data (SLICE,
+DATA_BUF_END    = $a000         ; SPLICE), up to the BASIC ROM
+SCREEN          = $0400         ; the text screen
+SCREEN_ROWS     = 25
+IO_START        = $d000         ; the I/O chips: SPELL and DICT use RAM up to here
+CPU_PORT        = $01           ; which ROMs are in the memory map:
+MEMORY_NORMAL   = %00110111     ; BASIC, KERNAL and I/O (as BASIC runs)
+MEMORY_NO_BASIC = %00110110     ; KERNAL and I/O; RAM under BASIC ($a000-$bfff)
+MEMORY_NO_ROMS  = %00110101     ; I/O only; RAM under BASIC and the KERNAL
+
+; The dictionary's place (drive and path) is kept in the RAM under the
+; KERNAL ROM, which BASIC, SLICE and SPLICE never use and vi64 leaves
+; alone above its chain lists (vi64's build checks that it stays below
+; DICT_PLACE). It stays there until the C64 is switched off, so SPELL
+; and DICT know it whatever drive or path the file to check is on.
+DICT_PLACE      = $ff00
+
+;---------------------------------------------------------------- the REU
+REU_REGISTERS   = $df00         ; an REU's registers:
+REU_COMMAND     = REU_REGISTERS+1 ; what to do
+REU_C64_ADDRESS = REU_REGISTERS+2 ; the C64 address (2 bytes)
+REU_EXPANSION_ADDRESS = REU_REGISTERS+4 ; the REU address (3 bytes; the third is the bank)
+REU_LENGTH      = REU_REGISTERS+7 ; how many bytes (2 bytes)
+REU_ADDRESS_CONTROL = REU_REGISTERS+10 ; which address stays fixed (0: neither)
+REU_STASH       = %10010000     ; command: copy C64 memory to the REU, now
+REU_FETCH       = %10010001     ; command: copy REU memory to the C64, now
+REU_TEST_PATTERN  = %01011010   ; written to an address register and read back:
+REU_TEST_PATTERN2 = %10100101   ; only an REU keeps them
+REU_BANKS_MAX   = 256           ; an REU has at most 256 banks of 64K (16 MB)
+REU_NOT_READ    = $ee           ; a fetch that did nothing leaves this in place
 
 ;---------------------------------------------------------------- characters
 PET_RETURN      = 13
@@ -104,6 +145,41 @@ PET_PRINTABLE_HI= $a0           ; characters; printable again from $a0
 KEY_RUN_STOP    = 3             ; what GETIN gives for RUN/STOP
 KEY_BACK_ARROW  = $5f           ; the back-arrow key: cancel
 DIGITS_IN_BASE  = 10
+PET_EXCLAMATION = $21           ; SHIFT+1 (SHIFT+2 to 4 follow it)
+PET_APOSTROPHE  = $27
+PET_PLUS        = $2b
+PET_MINUS       = $2d
+PET_SLASH       = $2f
+PET_ONE         = $31
+PET_NINE        = $39
+PET_LETTER_C    = $43
+PET_LETTER_D    = $44
+PET_LETTER_I    = $49
+PET_LETTER_T    = $54
+PET_LETTER_Z    = $5a
+PET_ALT_UPPER_A = $61           ; capitals as some files hold them ($61-$7a)
+PET_ALT_UPPER_Z = $7a
+PET_SHIFTED_A   = $c1           ; capitals as typed with SHIFT ($c1-$da)
+PET_SHIFTED_Z   = $da
+ALT_UPPER_OFFSET= PET_ALT_UPPER_A-PET_LETTER_A ; take these away to get the
+SHIFTED_OFFSET  = PET_SHIFTED_A-PET_LETTER_A ; small letter
+LETTERS         = 26            ; a to z
+KEY_CURSOR_DOWN = $11
+KEY_CURSOR_UP   = $91
+KEY_HOME        = $13
+
+; PETSCII code ranges and how each is shown with screen codes (as vi64
+; shows them)
+PET_FIRST_VISIBLE   = $20       ; $00-$1f: control codes, shown reversed
+PET_LETTER_RANGE    = $40       ; $40-$5f: screen code = code - $40
+PET_GRAPHIC_RANGE   = $60       ; $60-$7f: screen code = code - $20
+PET_CONTROL_RANGE_2 = $80       ; $80-$9f: control codes, shown reversed (code + $40)
+PET_SHIFTED_RANGE   = $a0       ; $a0-$bf: screen code = code - $40
+PET_HIGH_RANGE      = $c0       ; $c0-$fe: screen code = code - $80
+PET_PI              = $ff       ; the pi sign,
+SCREEN_PI           = $5e       ; shown with this screen code
+SCREEN_SPACE        = $20
+SCREEN_REVERSE      = %10000000 ; this bit shows a character reversed
 
 ;---------------------------------------------------------------- drives
 DRIVE_FIRST     = 8             ; disk drives use device numbers 8 to 30
@@ -131,6 +207,13 @@ SA_COMMAND   = 15
 ; A vi64 cache is a REL file of 45-byte records; record 1 is its header
 ; (its layout is vi64's HEADER_ fields).
 CACHE_HEADER_REC = 1
+CACHE_MAGIC_LEN  = 4            ; header: "vi64" first
+CACHE_H_VERSION  = 4            ; header: the cache's layout (vi64's CACHE_VERSION)
+CACHE_H_LINES    = 5            ; header: how many lines (2 bytes)
+CACHE_H_HIGH_WATER = 7          ; header: the first record never used (2 bytes)
+CACHE_H_FREE_COUNT = 9          ; header: records on the free stack (2 bytes)
+CACHE_H_INDEX_FIRST = 11        ; header: the line index's first record (2 bytes)
+CACHE_H_FREE_FIRST = 13         ; header: the free stack's first record (2 bytes; 0: none)
 CACHE_H_CLEAN    = 15           ; header: 1 = vi64 closed the cache cleanly
 CACHE_H_MODIFIED = 16           ; header: edits not yet written to the file
 CACHE_H_NAME_LEN = 23           ; header: the file name and its length
@@ -138,6 +221,31 @@ CACHE_H_NAME     = 24
 CACHE_HEADER_KEEP= 40           ; how much of the header we look at
 CACHE_HASHED_LEN = 14           ; names this long get a hashed cache name:
 CACHE_HASH_KEEP  = 10           ; their first 10 characters, "~", 2 hex digits
+CACHE_LAYOUT     = 2            ; the layout SPELL understands (vi64's CACHE_VERSION)
+
+; Every other record holds part of a line, or entries of the line index
+; or of the free record stack (vi64's PIECE_ fields):
+RECORD_LEN       = 45
+PIECE_FLAGS      = 0            ; its flags and how many bytes it holds,
+PIECE_PREV       = 1            ; the record before it (2 bytes; 0: none),
+PIECE_NEXT       = 3            ; the record after it (2 bytes; 0: none),
+PIECE_DATA       = 5            ; and its text or entries
+PIECE_TEXT       = RECORD_LEN-PIECE_DATA ; 40 bytes of text
+PIECE_LENGTH_BITS= %00111111    ; flags: how many bytes of text (or entries) it holds,
+PIECE_CONTINUED  = %01000000    ; not the line's first record,
+PIECE_NO_RETURN  = %10000000    ; (first record) no RETURN follows the line;
+PIECE_TABLE      = PIECE_CONTINUED|PIECE_NO_RETURN ; both: it holds entries
+MAX_PIECES       = 6            ; a line takes at most 6 records:
+LINE_MAX         = MAX_PIECES*PIECE_TEXT ; 240 characters
+ENTRY_SIZE       = 2            ; an index or free stack entry: a record number
+RECORD_ENTRIES   = PIECE_TEXT/ENTRY_SIZE ; 20 entries to a record
+LINE_MULTI       = %10000000    ; index entry, high byte: the line has more records
+RECORD_NUMBER_BITS = %01111111  ; index entry, high byte: the record number's bits
+REC_NUMBER_LIMIT = $80          ; record numbers stay below $8000
+FREE_RECS        = 36           ; the free stack takes at most 36 records,
+FREE_MAX         = FREE_RECS*RECORD_ENTRIES ; 720 entries
+NEVER_WRITTEN    = $ff          ; a record never written starts with this
+DOS_RECORD_NOT_PRESENT = 50     ; past the REL file's end (writing extends it)
 
 ;---------------------------------------------------------------- limits
 PREFIX_MAX  = 24                ; longest drive/partition/path prefix

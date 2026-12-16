@@ -20,17 +20,25 @@ tests/test_chains.py  the cache file itself: every chain (lines, line index,
 VI64_REU=524288 python3 tests/test_vi64.py   runs any suite with a 512K REU attached
 tests/fuzz2.py     randomized sessions:  python3 tests/fuzz2.py 0 40
 tests/test_tools.py  SLICE and SPLICE (also with vi64 in the same simulated drive)
+tests/test_spell.py  SPELL and DICT, on one simulated C64 (the dictionary's place
+                   in RAM and the REU carry over from run to run), with vi64
+                   making the caches and test_chains checking them after SPELL;
+                   the rounds of letters run on out/spell_small (a 768-byte table)
 src/tools/         SLICE and SPLICE: t_head.asm (definitions) + slice.asm or
                    splice.asm + t_common.asm (shared routines, variables);
-                   build.sh joins them into out/slice.asm and out/splice.asm
+                   build.sh joins them into out/slice.asm and out/splice.asm.
+                   SPELL and DICT: t_head.asm + spell.asm or dict.asm +
+                   t_dict.asm (the dictionary: its place in RAM, the REU copy,
+                   reading letters) + t_common.asm
 doc/vi64help.txt   source of the VI64HELP file on the disk
 doc/manual_src.txt source of out/vi64-manual.txt, the plain-text manual
                    (tools/mkmanual.py: lines of at most 39 characters,
                    only characters that paste safely into VICE)
 
-./build.sh       -> out/vi64.asm, out/vi64.prg, out/vi64.d64 (with SLICE, SPLICE),
-                   out/slice.prg, out/splice.prg
-With real ACME instead:  acme out/vi64.asm  (and acme out/slice.asm, acme out/splice.asm)
+./build.sh       -> out/vi64.asm, out/vi64.prg, out/vi64.d64 (with SLICE, SPLICE,
+                   SPELL, DICT), out/slice.prg, out/splice.prg, out/spell.prg,
+                   out/dict.prg (and the test build out/spell_small.prg)
+With real ACME instead:  acme out/vi64.asm  (and acme out/slice.asm ... out/dict.asm)
 
 Writing the source
 ------------------
@@ -52,7 +60,7 @@ unless tools/asmlint.py passes and the comments are lined up
   comment line just above it.
 - ROM routines are named KERNAL_... (or BASIC_...), and every call of one
   has a comment starting "ROM:".
-- The shared work bytes scratch0..scratch7 (SLICE/SPLICE: scratch_a..d,
+- The shared work bytes scratch0..scratch7 (the tools: scratch_a..f, scratch_long..3,
   scratch_word) are only used through local names that say what they
   hold:  .line_len = scratch5 . A global byte borrowed for another use
   gets a local name too, marked "(shared counter)" or "(shared pointer)".

@@ -59,5 +59,10 @@ with an reu: half read, half write
 cache. top bar: reu n = free write
 slots (full number: all on disk).
 
+on the disk: slice and splice cut a big
+file into parts and join them; spell
+checks a file's words in its cache, and
+dict edits the dictionary (see readme).
+
 free software: gnu gpl v3 or later,
 no warranty. see copying in the source.

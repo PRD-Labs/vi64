@@ -11,10 +11,11 @@ come back. The SEQ file is only written when you give `:w`.
 | File | What it is |
 |---|---|
 | `COPYING` | The GNU General Public License, version 3. |
-| `release/vi64.d64` | Disk image with `VI64` (PRG), `VI64HELP` (a SEQ quick reference you can open in the editor), and the companion tools `SLICE` and `SPLICE`. |
+| `release/vi64.d64` | Disk image with `VI64` (PRG), `VI64HELP` (a SEQ quick reference you can open in the editor), and the companion tools `SLICE`, `SPLICE`, `SPELL` and `DICT`. |
 | `release/vi64.prg` | The program on its own (load address $0801). |
 | `release/slice.prg`, `release/splice.prg` | The companion tools on their own; see "Slice and splice". |
-| `src/` | The source in seven parts, ACME syntax. `./build.sh` joins them into `out/vi64.asm`, one file that `acme` can assemble, and builds `out/vi64.prg` and `out/vi64.d64`. `src/tools/` holds the companion tools (`out/slice.asm`, `out/splice.asm` after the build). |
+| `release/spell.prg`, `release/dict.prg` | The spelling checker and the dictionary editor on their own; see "Spell and dict". |
+| `src/` | The source in seven parts, ACME syntax. `./build.sh` joins them into `out/vi64.asm`, one file that `acme` can assemble, and builds `out/vi64.prg` and `out/vi64.d64`. `src/tools/` holds the companion tools (`out/slice.asm`, `out/splice.asm`, `out/spell.asm`, `out/dict.asm` after the build). |
 | `tools/`, `tests/` | The assembler, the C64/CBM-DOS/REU simulator and the test suites used to check the editor; see `DEV-README.txt`. |
 | `doc/vi64help.txt` | Source of the `VI64HELP` file on the disk. |
 
@@ -351,6 +352,17 @@ lines per part: 300
 * **Names** work as in vi64: the drive the program was loaded from,
   `3:notes`, `//dir/:notes`, `#9 notes`, `#9` alone to switch drives. An
   empty line or ← returns to BASIC.
+* **Disk commands at the prompts**, to go where the files are: as at
+  vi64's file prompt, `@cmd` sends a command to the drive in use, exactly
+  as typed, and shows its answer: `@cd//letters`, `@cp3`, `@md:dict`,
+  `@s:old`. `@` alone shows the drive's status, and `@$` lists the
+  directory (`@$*.vr`, `@$//dict/:*`; RUN/STOP stops a long one), as with
+  the DOS wedge. After `@cd` or `@cp` the next name is looked up in the
+  new folder or partition. `#9` alone switches to drive 9, and
+  `#9 @cd//letters` does both at once. This works at every prompt that
+  asks for a file or a place: `file to slice:`, `file to make:` and
+  `parts on:` (where a command goes to the file's drive, unless `#9` comes
+  first), and SPELL's `file to check:` and `dictionary:`.
 * **Parts on another drive:** the second question, `parts on:`, says where
   the parts are (SLICE writes them there, SPLICE reads them from there).
   The whole file stays where the first answer put it.
@@ -400,10 +412,180 @@ lines per part: 300
 * **Drive channels:** at most the command channel and two SEQ files are
   open on a drive at a time, and a REL file only on its own, so a 1541 is
   fine. With two drives, each has its command channel and one SEQ file.
-* **Speed:** the data goes through a 32 KB buffer; time goes to the serial
+* **Speed:** the data goes through a 31.5 KB buffer; time goes to the serial
   bus, about as long as copying the file.
 * **Small disks:** a cache stays on the disk after you quit. When you have
   finished with a part, `:w`, then `:@s:notes01.vr` frees its blocks.
+
+## Spell and dict
+
+Two more programs on the disk check spelling against a dictionary that you
+build up yourself. **SPELL** checks a file in its vi64 cache and puts your
+corrections into the cache, where vi64 shows them as unsaved edits.
+**DICT** shows the dictionary a letter at a time, and adds, changes and
+removes words.
+
+```
+LOAD"SPELL",12
+RUN
+dictionary: #10 //dict/:
+file to check: notes
+```
+
+### The dictionary
+
+* **A folder of letters.** The dictionary is a folder (or a disk, or a
+  partition) of SEQ files named `a` to `z`, one word to a line, in small
+  letters. It starts empty. Make the folder with your drive's command, for
+  example `@md:dict` at the `dictionary:` prompt on an SD2IEC or CMD
+  drive, then answer `//dict/:`. Disk commands work at SPELL's and DICT's
+  prompts as at SLICE's (see "Slice and splice"); at `dictionary:` they go
+  to the drive of the place offered (delete it with DEL first), or to
+  `#n` typed before the `@`.
+* **Its place is remembered.** The first question, `dictionary:`, takes a
+  place as SLICE's `parts on:` does: `#10`, `#10 //dict/:`, `#9 3:`,
+  `3//path/dict/:` (partition 3, folder /path/dict), or `//dict/:` on the
+  program's drive (an empty answer: the program's drive, no path). Here
+  the `:` that ends a place may be left out: `3//path/dict/` or
+  `3//path/dict` is taken as `3//path/dict/:`, and `3` as `3:`. The place is kept in the RAM under the KERNAL ROM ($FF00), which
+  vi64, SLICE, SPLICE and BASIC leave alone, until the C64 is switched off.
+  The next run of either program offers it: RETURN takes it, or edit it. So
+  the dictionary stays put while the files you check are anywhere
+  (`file to check: #9 3:letter`).
+* **Words** are letters and apostrophes (`don't`), starting with a letter,
+  up to 31 characters. Case does not matter: `The` and `THE` match `the`.
+  Words with digits (`c64`), of one letter, or longer than 31 characters
+  are not checked; hyphens and other characters separate words.
+* **Order.** SPELL adds words at the end of a letter's file. DICT puts a
+  letter in order, in small letters and without doubles or empty lines,
+  when it shows it, and writes it back that way. Checking does not need
+  the order.
+
+### SPELL
+
+SPELL works on the file's vi64 cache (`NAME.vr`), not the SEQ file, so it
+checks the text as it is in vi64, unsaved edits included. Open the file in
+vi64 and quit with `:q` first. SPELL refuses a file without a cache, a
+cache that vi64 did not close cleanly, and another file's cache.
+
+It reads every line, collects the different words, looks them up, finds
+close words in the dictionary for those it does not know, and then shows
+each unknown word reversed in its line, with the line number and up to
+four suggestions below it:
+
+```
+unknown: Teh
+1 the
+2 tea
+3 ten
+```
+
+| Key | |
+|---|---|
+| `1`–`4` | change it here to that suggestion |
+| SHIFT+`1`–`4` | change it to that suggestion, and every later one the same way without asking |
+| RETURN, space | skip it here |
+| `s` | skip it everywhere (for this run) |
+| `a` | add it to the dictionary |
+| SHIFT+`A` | add every unknown word, after asking: the quick way to fill an empty dictionary from a file you trust |
+| `c` | change it here: the word is offered to edit, ← cancels |
+| `r` | change it, and every later one the same way without asking |
+| `q`, ←, RUN/STOP | stop; what was done so far is kept |
+
+* **Suggestions** are dictionary words one or two edits away: a letter put
+  in, taken out or changed, or two neighbouring letters swapped
+  (`recieve` → `receive`, `acomodate` → `accommodate`). Words of up to
+  four letters get only words one edit away, so that short words are not
+  offered far-fetched ones. The nearest come first: a swap, then one
+  other edit, then two edits; among equals, in dictionary order. They come
+  from the letter the word starts with, and the letter of its second
+  character, so that `hte` finds `the`; a word that starts with the
+  wrong letter (`kat`) gets none. A suggestion takes the word's capitals:
+  `Teh` becomes `The`, `TEH` becomes `THE`.
+* **Corrections go into the cache** as vi64 would write them: a line that
+  needs another record takes one from the end of the REL file, records a
+  line no longer needs go onto the cache's free list, and the line index
+  is updated when a line comes to need more than one record or no longer
+  does. vi64 then opens the file with `[modified]`: `:w` saves the
+  corrections to the file, `:e!` throws them away (with any other unsaved
+  edits). A change cannot make a line longer than 240 characters.
+* **Power cuts.** The cache's header is marked unclean before the first
+  change and clean at the end, so a cut in between shows as
+  `[unclean cache]` in vi64, as a cut while vi64 writes does.
+* **Words added** are written to their letters' files at the end of each
+  round and when you stop; a letter gets a file if it has none.
+* **Rounds.** The file's different words go into a table of 31 KB, about
+  1,700 words; the suggestions go into what the table leaves free. A file
+  with more words is checked in rounds of letters (a to m, then n to z,
+  for example), reading the file again for each round. If one letter alone
+  has more different words than fit, those that do not fit are not
+  checked, and the summary says how many. If the suggestions fill the
+  room, the words that got none just show none.
+* **Speed.** SPELL reads every line once to collect its words, and again
+  from the first to the last line that holds an unknown word: one record
+  read per 40 characters each time. Without an REU, each letter's file
+  that holds a word of the file is read once per round, through a 2.8 KB
+  window; each word that passes is looked up in the table. The letters of
+  the unknown words are read once more for the suggestions, and each of
+  their words is compared with the unknown words of that letter (a quick
+  test of the letters the two have rules out most pairs before the edits
+  are counted). In the simulator with an REU, a letter of 5,000 words took
+  about 9 seconds to check and about a second more for each unknown word
+  in it; a dictionary you build up yourself has much smaller letters.
+* **The summary** at the end gives the lines, the words changed, added and
+  skipped, and how to keep the changes.
+
+### DICT
+
+```
+LOAD"DICT",12
+RUN
+dictionary: #10 //dict/:
+letter: s
+```
+
+DICT shows the letter's words in order, 21 to a screen, with the one at the
+cursor reversed:
+
+| Key | |
+|---|---|
+| CRSR up, down | the word before or after |
+| `+`, `-` | a screen on or back |
+| HOME | the first word |
+| `/` | find the first word that starts with what you type (in its letter) |
+| `a` | add a word: it goes to its own letter, and DICT moves there |
+| `c` | change the word at the cursor |
+| `d` | remove the word at the cursor (after `y/n`) |
+| `l` | another letter |
+| `q`, ←, RUN/STOP | quit |
+
+A changed letter is written when you choose another letter and when you
+quit: to `dict.tmp` next to it, which then replaces it (a letter with no
+words left loses its file). If the drive refuses, the message says why and
+DICT carries on. DICT shows a letter of up to 4,096 words and 32 KB; a
+bigger one is refused, but SPELL still checks against it.
+
+### With an REU
+
+Both programs keep the letters they read in the REU, so the next run reads
+them from there instead of the drive. A 512 KB REU holds a dictionary of
+about 50,000 words.
+
+* A letter whose file has changed size since it was copied (another program
+  changed it) is read from the disk again, and so is a letter SPELL added
+  words to.
+* vi64 uses the whole REU for itself: after vi64 has run, the next run of
+  SPELL or DICT reads the dictionary from the disk again. (vi64 clears the
+  two bytes that mark the copy whenever it sets the REU up.)
+* Another dictionary place starts the copy afresh; when the REU is full,
+  the copy is emptied and fills again with the letters used next.
+
+### Drives
+
+SPELL never has the cache's REL file and a SEQ file open at the same time
+(a 1541 cannot), so the dictionary can be on the same drive as the file.
+With two drives, each gets its own command channel. Both programs use the
+memory from $0801 to $CFFF, with the BASIC ROM switched out while they run.
 
 ## Limits and differences from vim
 
@@ -459,7 +641,8 @@ queues all of it.
   that are not in it) is lost if the drive refuses it then. Keep an eye on
   the free blocks in the top bar. With an REU this does not happen: the
   changes stay waiting in the REU until the drive takes them.
-* **Not yet run on real hardware.** See "How it was tested".
+* **Not yet run on real hardware.** See "How it was tested". SPELL writes
+  REL records outside vi64; try it first on a copy.
 
 ## Memory map (BASIC ROM switched out while running)
 
@@ -480,6 +663,7 @@ queues all of it.
 | $D9A0–$DBDB | how many lines each index record holds (RAM under the I/O chips) |
 | $E000–$F7FF | yank register (RAM under the KERNAL ROM) |
 | $F800–$FCC7 | record numbers of the index and free-list chains (RAM under the KERNAL ROM) |
+| $FF00–$FF1E | not used by vi64: the dictionary's place, kept for SPELL and DICT |
 
 The tables under the I/O chips and the KERNAL ROM are read and written with
 both switched out and interrupts off, for short stretches (at most a few
@@ -495,19 +679,43 @@ character set and the key-repeat setting are restored when you leave.
 ## How it was tested
 
 There was no real C64 or emulator available, so the editor was checked in a
-purpose-built simulator: a 6502 core with the `$01` memory banking, the
-KERNAL calls the editor uses, a CBM-DOS model with SEQ files, REL files
-(P command, record padding, EOI at the last non-zero byte, file extension),
-`@:` replace, scratch, rename, drive reset and directory listings (`$` on
-secondary address 0), and an REU (REC registers, stash and fetch DMA,
-autoload, bank aliasing on small units).
+purpose-built simulator: a 6502 core with the `$01` memory banking (BASIC
+ROM, KERNAL ROM and I/O), the KERNAL calls the editor uses, a CBM-DOS model
+with SEQ files, REL files (P command, record padding, EOI at the last
+non-zero byte, file extension), `@:` replace, append, scratch, rename,
+folders as on an SD2IEC or CMD drive (`//dict/:name`, a current folder,
+`CD` and `MD`), drive reset and
+directory listings (`$` on secondary address 0), and an REU (REC registers,
+stash and fetch DMA, autoload, bank aliasing on small units).
 
-* 100 scripted tests pass, and 30 more for SLICE and SPLICE (exact parts,
+* 100 scripted tests pass, and 34 more for SLICE and SPLICE (exact parts,
   every byte value, files over 32 KB, the 99-part limit, old parts, gaps,
   replacing, RUN/STOP, a full disk, vi64 caches made by vi64 itself in the
   same simulated drive, long hashed names included, and the parts on a
-  second simulated drive, partition or name). The two main suites also pass unchanged with a
+  second simulated drive, partition or name; disk commands at the prompts:
+  sent as typed, the status, `@cd` into a folder and slicing a file there,
+  `@md`, a directory listing stopped with RUN/STOP, `#9 @...`). The two main suites also pass unchanged with a
   128 KB, 512 KB and 2 MB REU attached.
+* 37 tests for SPELL and DICT, on one simulated C64 so that the RAM and the
+  REU carry over from run to run: corrections that make a line need more
+  or fewer records (the cache's chains are checked after each, and vi64
+  opens the result and saves it), the free list growing by a record,
+  skipping and changing everywhere, adding every word, quitting midway,
+  lines that would grow past 240 characters, refusals (no cache, unclean,
+  another file's), the place kept in RAM across vi64 and SLICE, the
+  dictionary on a second drive, a folder that is not there, rounds of
+  letters (a test build with a 768-byte table), RUN/STOP, DICT's sorting,
+  adding, changing, removing, finding and moving between letters, and the
+  REU copy: used the second time, a letter changed on disk read again,
+  everything read again after vi64, and a new place starting afresh; also
+  a full disk while DICT writes a letter, and a write-protected cache.
+  For suggestions: each kind of edit, the limit for short words, the
+  ranking (a swap found last still shown first), taking one here and
+  everywhere with the word's capitals, more unknown words than a batch,
+  the REU, a full table, and 40 random typos whose suggestions must match
+  the same rules worked out in Python (checked over 400 more typos, eight
+  random dictionaries, while writing it). Disk commands: `@cd` to the file
+  to check, and `@md` making the dictionary's folder.
 * Eighteen tests read the cache file itself after editing: every chain's
   links both ways, the flags and counts, no record used twice or both used
   and free, the index and free list chains growing and giving records back,
@@ -549,7 +757,7 @@ as normal.
 
 Copyright (C) 2026 The vi64 authors.
 
-vi64, SLICE and SPLICE, and the build and test tools in this repository, are
+vi64, SLICE, SPLICE, SPELL and DICT, and the build and test tools in this repository, are
 free software: you can redistribute them and/or modify them under the terms
 of the GNU General Public License as published by the Free Software
 Foundation, either version 3 of the License, or (at your option) any later

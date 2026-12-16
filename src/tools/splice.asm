@@ -333,7 +333,8 @@ m_title     !pet "splice: join name01, name02 ... into", PET_RETURN
             !pet "one file, name.", PET_RETURN
             !pet "#9 name: drive 9. _ or return: quit.", PET_RETURN
             !pet "parts on: return for next to the file,", PET_RETURN
-            !pet "or #9, 3:, #9 3: ... and a new name.", PET_RETURN, PET_RETURN, 0
+            !pet "or #9, 3:, #9 3: ... and a new name.", PET_RETURN
+            !pet "@cmd: disk command. @$: directory.", PET_RETURN, PET_RETURN, 0
 m_ask       !pet "file to make: ", 0
 m_none      !pet ": not found", PET_RETURN, 0
 m_joins     !pet "joins ", 0

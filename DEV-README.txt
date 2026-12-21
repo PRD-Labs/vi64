@@ -3,8 +3,16 @@ vi64 v1 development kit
 src/*.asm        editor source in seven parts (build.sh joins them into out/vi64.asm);
                  f_reu.asm is the REU driver, assembled at the start of the cache area
 tools/acmelite.py  small ACME-compatible 6502 assembler used for the build
-tools/c64sim.py    6502 + KERNAL + CBM DOS (SEQ/REL/@:/P/S/R/U/$) + REU simulator;
-                   C64.add_drive() puts more drives on the bus
+tools/c64sim.py    6502 + KERNAL (LOAD too; PLOT; RETURN on the last row scrolls)
+                   + CBM DOS (SEQ/REL/@:/P/S/R/U/$) + REU simulator;
+                   C64.add_drive() puts more drives on the bus; buffer
+                   channels ("#") and U1 block reads from Drive.sectors, and
+                   Drive.put_vlir() lays out a GEOS VLIR file there
+tools/convref.py   CONV's conversions in Python (the tests' reference), and
+                   the source of the character tables: src/tools/conv_tables.asm
+                   (the core's) and src/tools/conv/NAME_tables.asm (the
+                   modules'): python3 tools/convref.py --asm src/tools
+                   (build.sh checks they agree)
 tools/harness.py   drives the editor in the simulator with key strings
 tools/mkd64.py     writes a .d64 image;  tools/mkhelp.py  help text -> PETSCII SEQ
 tests/test_vi64.py, tests/test_more.py   scripted tests  (python3 tests/test_vi64.py)
@@ -24,21 +32,33 @@ tests/test_spell.py  SPELL and DICT, on one simulated C64 (the dictionary's plac
                    in RAM and the REU carry over from run to run), with vi64
                    making the caches and test_chains checking them after SPELL;
                    the rounds of letters run on out/spell_small (a 768-byte table)
+tests/test_conv.py   CONV against tools/convref.py: every format pair, the
+                   readers' odd cases, real geoWrite documents read with U1
+                   from the simulated disk's blocks, CVT files taken apart
 src/tools/         SLICE and SPLICE: t_head.asm (definitions) + slice.asm or
                    splice.asm + t_common.asm (shared routines, variables);
                    build.sh joins them into out/slice.asm and out/splice.asm.
                    SPELL and DICT: t_head.asm + spell.asm or dict.asm +
                    t_dict.asm (the dictionary: its place in RAM, the REU copy,
                    reading letters) + t_common.asm
+                   CONV: t_head.asm + conv.asm + conv_tables.asm (made by
+                   tools/convref.py) + t_common.asm, the core; and for each
+                   format but PETSCII src/tools/conv/NAME.asm, whose
+                   ";@@ common", ";@@ reader" and ";@@ writer" sections
+                   (and NAME_tables.asm's) build.sh assembles after the
+                   core's symbols (out/conv_syms.asm) into the modules
+                   conv.r.NAME (at READER_AREA) and conv.w.NAME (at
+                   WRITER_AREA); it checks each fits its area
 doc/vi64help.txt   source of the VI64HELP file on the disk
 doc/manual_src.txt source of out/vi64-manual.txt, the plain-text manual
                    (tools/mkmanual.py: lines of at most 39 characters,
                    only characters that paste safely into VICE)
 
 ./build.sh       -> out/vi64.asm, out/vi64.prg, out/vi64.d64 (with SLICE, SPLICE,
-                   SPELL, DICT), out/slice.prg, out/splice.prg, out/spell.prg,
-                   out/dict.prg (and the test build out/spell_small.prg)
-With real ACME instead:  acme out/vi64.asm  (and acme out/slice.asm ... out/dict.asm)
+                   SPELL, DICT, CONV and its modules), out/slice.prg, out/splice.prg,
+                   out/spell.prg, out/dict.prg, out/conv.prg, out/conv.[rw].NAME.prg
+                   (and the test build out/spell_small.prg)
+With real ACME instead:  acme out/vi64.asm  (and acme out/slice.asm ... out/conv.asm)
 
 Writing the source
 ------------------

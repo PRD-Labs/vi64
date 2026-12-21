@@ -62,7 +62,11 @@ slots (full number: all on disk).
 on the disk: slice and splice cut a big
 file into parts and join them; spell
 checks a file's words in its cache, and
-dict edits the dictionary (see readme).
+dict edits the dictionary; conv turns
+petscii into the text of other systems
+(acorn, apple, atari, commodore, cp/m,
+dec, ibm, sinclair, teletype, unix) and
+back (see readme).
 
 free software: gnu gpl v3 or later,
 no warranty. see copying in the source.

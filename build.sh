@@ -18,13 +18,14 @@
 # <https://www.gnu.org/licenses/>.
 
 # builds out/vi64.asm (single file), out/vi64.prg, out/vi64help.seq, out/vi64.d64,
-# and the companion tools out/slice.prg, out/splice.prg, out/spell.prg, out/dict.prg
+# and the companion tools out/slice.prg, out/splice.prg, out/spell.prg, out/dict.prg,
+# out/conv.prg
 
 cd "$(dirname "$0")"
 mkdir -p out
 # the sources must keep the house rules (see DEV-README.txt)
-python3 tools/asmlint.py src/*.asm src/tools/*.asm || { echo "asmlint: fix the sources first"; exit 1; }
-python3 tools/asmfmt.py --check src/*.asm src/tools/*.asm || { echo "run tools/asmfmt.py on them"; exit 1; }
+python3 tools/asmlint.py src/*.asm src/tools/*.asm src/tools/conv/*.asm || { echo "asmlint: fix the sources first"; exit 1; }
+python3 tools/asmfmt.py --check src/*.asm src/tools/*.asm src/tools/conv/*.asm || { echo "run tools/asmfmt.py on them"; exit 1; }
 cat src/a_core.asm src/b_store.asm src/c_files.asm src/c2_reu.asm src/d_normal.asm src/e_ex.asm src/f_reu.asm > out/vi64.asm
 python3 tools/acmelite.py out/vi64.asm out/vi64.prg out/vi64.sym || exit 1
 python3 - <<'PY'
@@ -82,6 +83,49 @@ else:
 print("%s: code $0801-$%04x, variables end $%04x" % (t, v('common_end') - 1, v('program_vars_end') - 1))
 PY
 done
+# companion tool: CONV, its core (with its character tables, made by
+# tools/convref.py) and a reader and a writer module for each format but
+# PETSCII. A module is a section of src/tools/conv/NAME.asm ("common" and
+# "reader" or "writer", as marked by ";@@" lines; NAME_tables.asm the same),
+# assembled after the core's symbols into conv.r.NAME or conv.w.NAME.
+CONV_MODULES="ascii baudot ebcdic speedscr geowrite cpm atascii apple screen zx81 spectrum"
+python3 tools/convref.py --check src/tools || exit 1
+cat src/tools/t_head.asm src/tools/conv.asm src/tools/conv_tables.asm src/tools/t_common.asm > out/conv.asm
+python3 tools/acmelite.py out/conv.asm out/conv.prg out/conv.sym > out/conv.log || { cat out/conv.log; exit 1; }
+sed 's/^\([A-Za-z_][A-Za-z0-9_]*\) = /\1 = /' out/conv.sym > out/conv_syms.asm
+section() { awk -v want="$2" '/^;@@ /{sec=$2} sec==want' "$1"; }
+for m in $CONV_MODULES; do
+    for kind in reader writer; do
+        k=$(echo $kind | cut -c1)
+        name=conv.$k.$m
+        {
+            echo "!to \"$name.prg\", cbm"
+            cat out/conv_syms.asm
+            section src/tools/conv/$m.asm common
+            section src/tools/conv/$m.asm $kind
+            [ -f src/tools/conv/${m}_tables.asm ] && section src/tools/conv/${m}_tables.asm $kind
+            echo "module_code_end"
+        } > out/$name.asm
+        python3 tools/acmelite.py out/$name.asm out/$name.prg out/$name.sym > out/$name.log || { cat out/$name.log; exit 1; }
+    done
+done
+python3 - $CONV_MODULES <<'PY'
+import sys
+def syms(n):
+    return {k: int(v[1:], 16) for k, v in (l.strip().split(' = ') for l in open('out/%s.sym' % n))}
+core = syms('conv')
+assert core['program_vars_end'] <= core['READER_AREA'], "conv: variables run into the reader's area"
+print("conv: code $0801-$%04x, variables end $%04x; modules from $%04x, buffers $%04x-$%04x"
+      % (core['common_end'] - 1, core['program_vars_end'] - 1, core['READER_AREA'],
+         core['BUFFERS_START'], core['OUT_BUF_END'] - 1))
+for m in sys.argv[1:]:
+    for k, start, end in (('r', 'READER_AREA', 'WRITER_AREA'), ('w', 'WRITER_AREA', 'BUFFERS_START')):
+        s = syms('conv.%s.%s' % (k, m))
+        size = s['module_end'] - core[start]
+        assert s['module_end'] <= core[end], "conv.%s.%s is too big: %d bytes" % (k, m, size)
+        print("  conv.%s.%-9s %5d bytes (of %d)" % (k, m, size, core[end] - core[start]))
+PY
+[ $? -eq 0 ] || exit 1
 # test build: SPELL with a word table of 768 bytes (exercises the rounds of letters)
 if [ -f out/spell.asm ]; then
   sed 's/^HEAP_END     = HASH_LOW /HEAP_END     = heap_start+768 /' out/spell.asm | sed 's/^!to "spell.prg"/!to "spell_small.prg"/' > out/spell_small.asm
@@ -89,5 +133,6 @@ if [ -f out/spell.asm ]; then
   python3 tools/acmelite.py out/spell_small.asm out/spell_small.prg out/spell_small.sym > /dev/null || exit 1
 fi
 extra=""
-for t in spell dict; do [ -f out/$t.prg ] && extra="$extra out/$t.prg:$t:prg"; done
+for t in spell dict conv; do [ -f out/$t.prg ] && extra="$extra out/$t.prg:$t:prg"; done
+for m in $CONV_MODULES; do for k in r w; do extra="$extra out/conv.$k.$m.prg:conv.$k.$m:prg"; done; done
 python3 tools/mkd64.py out/vi64.d64 "vi64 v1" "64" out/vi64.prg:vi64:prg out/vi64help.seq:vi64help:seq out/slice.prg:slice:prg out/splice.prg:splice:prg $extra

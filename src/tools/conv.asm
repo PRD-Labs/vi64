@@ -1,0 +1,1940 @@
+; vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
+; Copyright (C) 2026  The vi64 authors
+; SPDX-License-Identifier: GPL-3.0-or-later
+;
+; This program is free software: you can redistribute it and/or modify
+; it under the terms of the GNU General Public License as published by
+; the Free Software Foundation, either version 3 of the License, or
+; (at your option) any later version.
+;
+; This program is distributed in the hope that it will be useful,
+; but WITHOUT ANY WARRANTY; without even the implied warranty of
+; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+; GNU General Public License for more details.
+;
+; You should have received a copy of the GNU General Public License
+; along with this program (the file COPYING).  If not, see
+; <https://www.gnu.org/licenses/>.
+;
+;======================================================================
+; CONV - convert a text file from one format to another. The formats are
+; asked for by system, PETSCII first, then the others by maker or system
+; in alphabetical order (the system answers what a format would ask):
+;   p  PETSCII, as vi64 keeps text (a SEQ file)
+;   a  Acorn: 1 BBC Micro (ASCII, CR; $60 is the pound sign), 2 RISC OS
+;      (ASCII, LF; Latin-1's pound sign, $a3)
+;   b  Apple: 1 Apple II DOS 3.3 (CR, bit 7 set), 2 Apple II ProDOS (bit 7
+;      clear), 3 Macintosh (ASCII, CR)
+;   c  Atari: ATASCII, the 8-bit's (EOL $9b; inverse video is reverse)
+;   d  Commodore: 1 SpeedScript (a PRG file of screen codes, at most 44,543
+;      characters), 2 geoWrite (read from a real document by block reads or
+;      a CVT file; written as a CVT file for Convert 2.5), 3-5 a screen dump
+;      of the C64, the VIC-20, or 80 columns (the PET, the C128's VDC), with
+;      or without colour memory (a PRG file)
+;   e  CP/M (CR LF, ^Z and padding to 128-byte records)
+;   f  DEC (ASCII, CR LF)
+;   g  IBM: 1 PC (ASCII, CR LF), 2 EBCDIC lines (NL), 3 EBCDIC 80-byte cards
+;      (code page 037)
+;   h  Sinclair: 1 ZX81, 2 ZX80 (their own characters), 3 Spectrum text,
+;      4 a Tasword Two file (lines of 64 characters)
+;   i  Teletype: Baudot, 1 ITA2 or 2 US TTY (one 5-bit code to a byte)
+;   j  Unix (ASCII, LF)
+; ASCII is read with CR, LF, CR LF or LF CR line ends, whichever system.
+;
+; This is CONV's core. Each format other than PETSCII has two modules,
+; files of their own (src/tools/conv/NAME.asm): conv.r.NAME reads it and
+; is loaded at READER_AREA, conv.w.NAME writes it and is loaded at
+; WRITER_AREA, only when that format is asked for. So the memory goes to
+; the buffers, and a new format adds files, not bytes to this program.
+; A module starts with a header: "r" or "w", its format, the addresses of
+; emit and program_vars_end in the CONV it was assembled with (it is
+; assembled with this program's symbols, and uses its routines and
+; variables), then jumps: a reader's to read all of the source; a
+; writer's to write one character, start the file and end it.
+;
+; Every conversion goes through PETSCII: the reader for the source's
+; format turns its bytes into PETSCII characters (RETURN ends a line) and
+; hands each to emit, which passes it to the writer for the target's
+; format. tools/convref.py does the same in Python; the tests hold the two
+; to the same results, and the character tables (conv_tables.asm and the
+; modules' NAME_tables.asm) are made by it.
+;
+; The result is written to "conv.tmp" next to the target and renamed at
+; the end: stopping or an error leaves the target as it was. vi64 caches
+; are checked as in SLICE and SPLICE: unsaved edits in the source or the
+; target stop the run, and the target's clean cache is deleted with it.
+;======================================================================
+!to "conv.prg", cbm
+* = BASIC_START
+        ; a one-line BASIC program, "2026 SYS 2061", that starts us
+        !word basic_line_end, 2026 ; link to the next line; line number
+        !byte BASIC_TOKEN_SYS
+        !pet "2061"             ; the address of main, in decimal
+        !byte 0                 ; the end of the line
+basic_line_end
+        !word 0                 ; no more lines
+
+;---------------------------------------------------------------- layout
+; The program and its variables, the two modules, then the buffers up to
+; $cfff: the RAM under the BASIC ROM is ours while CONV runs.
+READER_AREA     = $2c00         ; the reader module, conv.r.NAME
+WRITER_AREA     = $3300         ; the writer module, conv.w.NAME
+BUFFERS_START   = $3900         ; the end of the writer's area
+IN_BUF          = BUFFERS_START ; the file being read
+IN_BUF_END      = $8200
+OUT_BUF         = IN_BUF_END    ; the file being written
+OUT_BUF_END     = $d000
+
+; a module's header, and where its jumps are
+MODULE_READER   = $52           ; "r"
+MODULE_WRITER   = $57           ; "w"
+MODULE_HEADER_LEN = 6           ; kind, format, emit, program_vars_end
+READER_ENTRY    = READER_AREA+MODULE_HEADER_LEN ; read all of the source
+WRITER_CHAR     = WRITER_AREA+MODULE_HEADER_LEN ; write one character
+WRITER_START    = WRITER_CHAR+3 ; start the file (each pass)
+WRITER_END      = WRITER_CHAR+6 ; end it
+LF_LOAD         = 1             ; (LOAD takes a logical file number too)
+MODULE_PLACE_LEN= 31            ; "vmod", drive, prefix length and prefix, sum
+MODULE_MAGIC_LEN= 4
+
+;---------------------------------------------------------------- formats
+FORMAT_PETSCII  = 0             ; the formats, in the order of the keys
+FORMAT_ASCII    = 1             ; "pabesgcti"
+FORMAT_BAUDOT   = 2
+FORMAT_EBCDIC   = 3
+FORMAT_SPEEDSCRIPT = 4
+FORMAT_GEOWRITE = 5
+FORMAT_CPM      = 6             ; "c"
+FORMAT_ATASCII  = 7             ; "t"
+FORMAT_APPLE    = 8             ; "i"
+FORMAT_SCREEN   = 9             ; "d"
+FORMAT_ZX81     = 10            ; "z", 1 or 2: the ZX81 or the ZX80
+FORMAT_SPECTRUM = 11            ; "z", 3 or 4: Spectrum text or Tasword
+
+; a format's option (from the system and its answer)
+EOL_CRLF        = 0             ; ASCII written with CR LF,
+EOL_LF          = 1             ; with LF,
+EOL_CR          = 2             ; or with CR
+EOL_BITS        = %00000011     ; (the bits that say which)
+LAST_CR         = 1             ; text_in: a CR ended the line
+LAST_LF         = 2             ; or an LF did
+ASCII_BBC       = %01000000     ; the BBC Micro's: $60 is the pound sign
+ASCII_LATIN1    = %10000000     ; RISC OS's: Latin-1 (the pound sign is $a3)
+VARIANT_ITA2    = 0             ; Baudot: ITA2 or US TTY
+VARIANT_USTTY   = 1
+EBCDIC_LINES    = 0             ; EBCDIC: lines ending with NL,
+EBCDIC_RECORDS  = 1             ; or 80-byte records (cards)
+APPLE_DOS       = 0             ; Apple II: DOS 3.3 (bit 7 set),
+APPLE_PRODOS    = 1             ; or ProDOS (bit 7 clear)
+SCREEN_C64      = 0             ; a screen dump: the C64's,
+SCREEN_VIC20    = 1             ; the VIC-20's,
+SCREEN_80       = 2             ; or 80 columns
+SCREEN_MACHINE  = %00000011     ; (the bits that say which)
+SCREEN_COLOURS  = %10000000     ; written with colour memory
+ZX_ZX81         = 0             ; Sinclair: the ZX81,
+ZX_ZX80         = 1             ; or the ZX80;
+SPECTRUM_TEXT   = 0             ; Spectrum text,
+SPECTRUM_TASWORD= 1             ; or a Tasword Two file
+
+; the menu of formats
+SYSTEMS         = 11            ; in the menu
+MENU_ROWS       = 16            ; its most rows: the systems, Commodore's five
+TEXT_COLOUR     = $0286         ; the colour the KERNAL prints in (COLOR)
+COLOUR_RAM      = $d800         ; colour memory
+COLOUR_PAGES    = (COLOUR_RAM-SCREEN)/256 ; from the screen to it
+SCREEN_LINE_LINKS = $d9         ; the KERNAL's screen lines (LDTB1): one a row
+LINE_OF_ITS_OWN = %10000000     ; set: the row is not joined to the one above
+KEY_CURSOR_RIGHT= $1d
+KEY_CURSOR_LEFT = $9d
+MENU_SMALL_LETTERS = $40        ; the menu's texts: $40-$5f small letters,
+MENU_LETTER_BITS = %00111111    ; screen codes $00-$1f;
+MENU_CAPITAL_BITS = %01111111   ; $c0-$df capitals, screen codes $40-$5f
+
+LF_BLOCK        = 6             ; the buffer channel for block reads
+NOT_FOUND_TENS  = PET_ZERO+6    ; drive status 62: file not found
+NOT_FOUND_ONES  = PET_ZERO+2
+
+;---------------------------------------------------------------- characters
+PET_RVS_ON      = $12           ; reverse on (SpeedScript's format commands)
+PET_RVS_OFF     = $92
+PET_SHIFTED_SPACE = $a0
+PET_BACK_ARROW  = $5f
+PET_LOW_LINE    = $a4           ; the graphic that stands in for "_"
+PET_UPPER_GRAPHICS = $e0        ; $e0-$fe: the same characters as $a0-$be
+PET_PI_USUAL    = $de           ; pi ($ff) is usually $de
+PET_HIGH_BIT    = %10000000
+ASCII_TAB       = 9
+ASCII_LF        = 10
+ASCII_CR        = 13
+ASCII_SPACE     = 32
+ASCII_DEL       = 127
+ASCII_HIGH      = $80           ; from here on: UTF-8 or Latin-1
+UTF8_FIRST      = $c0           ; a UTF-8 character's first byte
+ASCII_CASE_BIT  = %00100000     ; set: a small letter
+TAB_WIDTH       = 8
+ASCII_BITS      = %01111111     ; bit 7 cleared (CP/M, Apple II)
+
+
+
+
+
+
+
+
+; our zero page (BASIC's floating-point work bytes, free during our SYS)
+in_pos          = src_ptr       ; (shared pointer) the next byte in the input buffer
+out_pos         = dst_ptr       ; (shared pointer) where the next output byte goes
+writer_vector   = entry_ptr     ; (shared pointer) the writer for the target's format
+table_ptr       = link_ptr      ; (shared pointer) bytes being written, a module
+menu_text_ptr   = word_ptr      ; (shared pointer) the menu: a line's text,
+menu_row_ptr    = screen_ptr    ; (shared pointer) its row in screen memory,
+menu_colour_ptr = heap_ptr      ; (shared pointer) and in colour memory
+
+;---------------------------------------------------------------- main
+; Ask for a conversion, do it, and ask for the next, until the user quits.
+!zone main
+main    jsr start_up            ; variables, screen, drive
+        jsr clear_conv_vars     ; and CONV's own variables
+        lda #MEMORY_NO_BASIC    ; the RAM under BASIC is ours until we quit
+        sta CPU_PORT
+        lda #0                  ; no module in memory yet
+        sta READER_AREA
+        sta WRITER_AREA
+        jsr module_place_load   ; where the modules are
+        ldx #<m_title
+        ldy #>m_title
+        jsr print               ; what the program does
+        jsr show_drive          ; and which drive it uses
+        ; one conversion after another
+.next_file
+        jsr ask_conversion      ; which file, to what?
+        bcs .leave              ; the user quits
+        jsr convert_file        ; convert it
+        jmp .next_file          ; and ask for the next
+.leave  jmp quit                ; back to BASIC
+
+; Clear CONV's variables (start_up clears the shared ones).
+!zone clear_conv_vars
+clear_conv_vars
+        lda #<conv_vars
+        sta string_ptr
+        lda #>conv_vars
+        sta string_ptr+1
+        ldy #0
+        ; clear one byte after another up to program_vars_end
+.clear_byte
+        tya
+        sta (string_ptr),y
+        inc string_ptr
+        bne .check_end          ; still within the same 256 bytes
+        inc string_ptr+1
+.check_end
+        lda string_ptr
+        cmp #<program_vars_end
+        bne .clear_byte         ; not at the end yet
+        lda string_ptr+1
+        cmp #>program_vars_end
+        bne .clear_byte         ; not at the end yet
+        rts
+
+;---------------------------------------------------------------- questions
+; Ask for the file to convert and its format, then the file to make and
+; its format (and the question a format may have). Returns with carry set
+; when the user quits. Otherwise the source is in in_place and in_name,
+; the target in out_place and out_name and also in file 0 (file_place,
+; file_name) for the shared routines, out_exists says whether the target
+; is there already (the user agreed to replace it), and neither file has
+; a vi64 cache with unsaved edits.
+!zone ask_conversion
+ask_conversion
+        ; ask for the source until it is one that can be read
+.ask_source
+        ldx #<m_from
+        ldy #>m_from
+        jsr ask_whole_file      ; which file? (file 0: its place and name)
+        bcc .source_named       ; one was named
+        rts                     ; the user quits (carry set)
+.source_named
+        ldx #0
+        jsr select_file         ; its name and place are the current ones
+        jsr source_exists       ; is it there?
+        bcs .ask_source         ; no (the drive's message is shown): ask again
+        jsr no_unsaved_edits    ; has vi64 unsaved edits in it?
+        bcs .ask_source         ; yes (they are listed): ask again
+        ldy #PLACE_SIZE-1
+        ; keep its place, byte by byte
+.keep_place
+        lda file_place,y
+        sta in_place,y
+        dey
+        bpl .keep_place         ; more bytes to copy
+        ldy #NAME_SIZE
+        ; keep its name and the name's length, byte by byte
+.keep_name
+        lda file_name_len,y
+        sta in_name_len,y
+        dey
+        bpl .keep_name          ; more bytes to copy
+        ldx #0                  ; the source's
+        jsr ask_format          ; system and format
+        bcs .ask_source         ; the back-arrow: ask for the file again
+        sta in_format
+        sty in_option
+        ; ask for the target until it is one that can be made
+.ask_target
+        jsr ask_target_file     ; the file to make
+        bcs .ask_source         ; the back-arrow or an empty line: start again
+        ldx #1                  ; the target's
+        jsr ask_format          ; system and format
+        bcs .ask_target         ; the back-arrow: ask for the file again
+        sta out_format
+        sty out_option
+        ldy #PLACE_SIZE-1
+        ; the target becomes file 0: its place, byte by byte
+.target_place
+        lda out_place,y
+        sta file_place,y
+        dey
+        bpl .target_place       ; more bytes to copy
+        ldy #NAME_SIZE
+        ; and its name and the name's length, byte by byte
+.target_name
+        lda out_name_len,y
+        sta file_name_len,y
+        dey
+        bpl .target_name        ; more bytes to copy
+        ldx #0
+        jsr select_file         ; its name and place are the current ones
+        jsr no_unsaved_edits    ; has vi64 unsaved edits in it?
+        bcs .ask_target         ; yes (they are listed): ask again
+        jsr target_exists       ; is it there already? replace it?
+        bcs .ask_target         ; the user keeps it, or the drive cannot tell
+        jsr load_modules        ; the two formats' modules
+        bcs .to_source          ; the user gave up: start again
+        clc                     ; report: go ahead
+        rts
+.to_source
+        jmp .ask_source         ; (too far for a branch)
+
+; Ask for a format with a menu: the systems as a tree, "# name" a
+; format, "! Name" a system with more than one, which RETURN (or CRSR
+; RIGHT) opens below it ("## name"). CRSR UP and DOWN move the bar, a
+; letter moves it to the next line that starts with it, RETURN chooses;
+; CRSR LEFT or the back-arrow closes the open system or, with none open,
+; goes back to the file's question, as RUN/STOP does. The menu takes
+; MENU_ROWS rows below the cursor; when a format is chosen they hold its
+; path ("! IBM", then "## pc (ms-dos, pc-dos)") and the cursor goes on
+; below it. A screen dump to write then asks whether colour memory goes
+; too. X = 1 for the target (0 for the source). Returns A = the format
+; (FORMAT_...) and Y = its option, or carry set for no answer.
+!zone ask_format
+ask_format
+        stx option_side
+        jsr hide_cursor         ; no cursor while the menu is up
+        ldx #MENU_ROWS
+        ; room for the menu: as many RETURNs as it has rows (the screen
+        ; scrolls when it must)
+.make_room
+        lda #PET_RETURN
+        jsr KERNAL_CHROUT       ; ROM: a row more
+        dex
+        bne .make_room          ; more rows
+        sec
+        jsr KERNAL_PLOT         ; ROM: where is the cursor? (X = its row)
+        txa
+        sec
+        sbc #MENU_ROWS
+        sta menu_top            ; the menu's first row
+        lda #0
+        sta menu_open           ; no system open
+        sta menu_bar            ; the bar on the first line
+        lda #SYSTEMS
+        sta menu_count
+        ; show the menu, then take a key
+.show   jsr draw_menu           ; the menu as it is now
+        ; take keys until one comes
+.wait_key
+        jsr KERNAL_GETIN        ; ROM: take a key from the keyboard buffer
+        cmp #0
+        beq .wait_key           ; none yet: keep waiting
+        cmp #KEY_CURSOR_DOWN
+        beq .down               ; the bar down
+        cmp #KEY_CURSOR_UP
+        beq .bar_up             ; the bar up
+        cmp #PET_RETURN
+        beq .choose             ; this line
+        cmp #KEY_CURSOR_RIGHT
+        beq .choose             ; (the same)
+        cmp #KEY_CURSOR_LEFT
+        beq .back               ; up the tree
+        cmp #KEY_BACK_ARROW
+        beq .back               ; (the same)
+        cmp #KEY_RUN_STOP
+        beq .cancel             ; no answer
+        jsr menu_letter         ; a letter: the next line that starts with it
+        jmp .show               ; (shown again)
+.down   ldx menu_bar
+        inx
+        cpx menu_count
+        bcc .moved              ; not past the last line
+        ldx #0                  ; from the last line to the first
+        beq .moved              ; (always taken)
+.bar_up ldx menu_bar
+        bne .above              ; not the first line
+        ldx menu_count          ; from the first line to the last
+.above  dex
+.moved  stx menu_bar
+        jmp .show               ; shown with the bar there
+.back   lda menu_open
+        beq .cancel             ; no system open: no answer
+        lda #0
+        sta menu_open           ; the system closes
+        lda menu_system
+        sta menu_bar            ; with the bar on it
+        lda #SYSTEMS
+        sta menu_count
+        jmp .show               ; shown so
+.cancel jsr clear_menu          ; the menu goes
+        sec                     ; report: no answer
+        rts
+.choose lda menu_open
+        bne .format             ; one of an open system's formats
+        ldx menu_bar
+        lda system_count,x
+        cmp #2
+        bcc .only_format        ; a system with one format: that one
+        stx menu_system         ; one with more: it opens
+        sta menu_count
+        lda #1
+        sta menu_open
+        lda #0
+        sta menu_bar            ; the bar on its first format
+        jmp .show               ; shown so
+.only_format
+        lda system_first,x
+        jmp .chosen             ; (and on)
+.format ldx menu_system
+        lda system_first,x
+        clc
+        adc menu_bar            ; its format's number
+.chosen sta menu_format
+        jsr menu_path           ; the menu becomes the path to it
+        ldx menu_format
+        lda variant_format,x
+        cmp #FORMAT_SCREEN
+        bne .answered           ; not a screen dump
+        lda option_side
+        beq .answered           ; read: with colour memory if it is there
+        ldx #<m_colours
+        ldy #>m_colours
+        jsr print               ; "colour memory too (y/n)? "
+        jsr ask_yes_no          ; with colour memory?
+        ldx menu_format
+        lda variant_option,x
+        bcc .no_colours         ; no
+        ora #SCREEN_COLOURS     ; yes
+.no_colours
+        tay
+        lda #FORMAT_SCREEN
+        clc                     ; report: answered
+        rts
+.answered
+        ldx menu_format
+        ldy variant_option,x
+        lda variant_format,x
+        clc                     ; report: answered
+        rts
+
+; A key that is not one of the menu's own: if it is a letter, the bar
+; goes to the next line of the list (round to the first) that starts
+; with it; with none, it stays.
+!zone menu_letter
+menu_letter
+.key    = menu_work             ; the key (without SHIFT)
+.left   = menu_work+1           ; lines still to look at
+        and #%01111111          ; SHIFT+letter counts as the letter
+        sta .key
+        lda menu_count
+        sta .left
+        ldx menu_bar
+        ; one line after another, from the one after the bar
+.next_line
+        inx
+        cpx menu_count
+        bcc .look               ; not past the last line
+        ldx #0                  ; then the first
+.look   stx menu_line
+        jsr line_text           ; its text
+        ldy #0
+        lda (menu_text_ptr),y
+        and #%01111111          ; capitals too
+        cmp .key
+        beq .found              ; it starts with the letter
+        ldx menu_line
+        dec .left
+        bne .next_line          ; more lines to look at
+        rts                     ; none: the bar stays
+.found  lda menu_line
+        sta menu_bar
+        rts
+
+; menu_text_ptr = the text of line X of the list being chosen from: the
+; systems, or the open system's formats.
+!zone line_text
+line_text
+        lda menu_open
+        beq .system             ; the systems
+        txa
+        ldx menu_system
+        clc
+        adc system_first,x      ; the format's number
+        tax
+        lda variant_text_low,x
+        sta menu_text_ptr
+        lda variant_text_high,x
+        sta menu_text_ptr+1
+        rts
+.system lda system_text_low,x
+        sta menu_text_ptr
+        lda system_text_high,x
+        sta menu_text_ptr+1
+        rts
+
+; Show the menu in its rows: the systems, the open one's formats below
+; it, and the bar on line menu_bar of the list being chosen from.
+!zone draw_menu
+draw_menu
+        jsr clear_menu          ; blank rows first
+        lda #0
+        sta menu_shown
+        ; one system after another
+.next_system
+        ldx menu_shown
+        lda system_text_low,x
+        sta menu_text_ptr
+        lda system_text_high,x
+        sta menu_text_ptr+1
+        lda #0
+        ldy menu_open
+        bne .not_bar            ; the bar is on one of the open system's formats
+        cpx menu_bar
+        bne .not_bar            ; not on this system
+        lda #SCREEN_REVERSE     ; on it
+.not_bar
+        sta menu_reverse
+        lda #MARK_FORMAT        ; "# ": a format
+        ldy system_count,x
+        cpy #2
+        bcc .marked             ; it is one
+        lda #MARK_SYSTEM        ; "! ": a system with more
+.marked jsr draw_line           ; its line
+        lda menu_open
+        beq .formats_done       ; none open
+        lda menu_shown
+        cmp menu_system
+        bne .formats_done       ; not this one
+        lda #0
+        sta menu_line
+        ; its formats, one after another
+.next_format
+        ldx menu_line
+        jsr line_text           ; its text
+        lda #0
+        ldx menu_line
+        cpx menu_bar
+        bne .format_shown       ; not the bar's
+        lda #SCREEN_REVERSE     ; the bar's
+.format_shown
+        sta menu_reverse
+        lda #MARK_OPEN          ; "## "
+        jsr draw_line           ; its line
+        inc menu_line
+        lda menu_line
+        cmp menu_count
+        bne .next_format        ; more formats
+.formats_done
+        inc menu_shown
+        lda menu_shown
+        cmp #SYSTEMS
+        bne .next_system        ; more systems
+        rts
+
+; Line menu_row of the menu: the marker at m_markers + A, then the text
+; at menu_text_ptr, both reversed (and the rest of the row: the bar) if
+; menu_reverse is SCREEN_REVERSE. Then menu_row is the next row.
+!zone draw_line
+draw_line
+.marker_at = menu_work          ; the marker's place in m_markers
+        sta .marker_at
+        lda menu_row
+        jsr row_address         ; where the row is
+        lda #0
+        sta menu_column
+        ldx .marker_at
+        ; the marker, character by character
+.marker lda m_markers,x
+        beq .text               ; its end
+        jsr put_char            ; one character
+        inx
+        bne .marker             ; (always taken) the next
+.text   ldy #0
+        ; the text, character by character
+.next_char
+        lda (menu_text_ptr),y
+        beq .rest               ; its end
+        jsr put_char            ; one character
+        iny
+        bne .next_char          ; (always taken) the next
+.rest   lda menu_reverse
+        beq .done               ; not the bar
+        ldy menu_column
+        lda #SCREEN_SPACE|SCREEN_REVERSE
+        ; the bar to the end of the row
+.bar    sta (menu_row_ptr),y
+        iny
+        cpy #SCREEN_WIDTH
+        bne .bar                ; more columns
+.done   inc menu_row
+        rts
+
+; Put PETSCII character A (one of the menu's: $20-$5f, $c0-$df) at
+; column menu_column of the row at menu_row_ptr, reversed with
+; menu_reverse, and move on a column. (X and Y are kept.)
+!zone put_char
+put_char
+        cmp #PET_HIGH_RANGE
+        bcs .capital            ; $c0-$df: capitals, screen codes $40-$5f
+        cmp #MENU_SMALL_LETTERS
+        bcc .code               ; $20-$3f: the same
+        and #MENU_LETTER_BITS   ; $40-$5f: small letters, screen codes $00-$1f
+        bpl .code               ; (always taken)
+.capital
+        and #MENU_CAPITAL_BITS
+.code   ora menu_reverse
+        sty menu_y
+        ldy menu_column
+        sta (menu_row_ptr),y
+        inc menu_column
+        ldy menu_y
+        rts
+
+; Blank the menu's rows, in the text's colour, each a line of its own
+; (in the KERNAL's table of screen lines); the cursor at the first, and
+; menu_row too.
+!zone clear_menu
+clear_menu
+        lda menu_top
+        sta menu_row
+        ; one row after another
+.next_row
+        lda menu_row
+        jsr row_address         ; its screen and colour memory
+        ldy #SCREEN_WIDTH-1
+        ; its columns, from the last
+.blank  lda #SCREEN_SPACE
+        sta (menu_row_ptr),y
+        lda TEXT_COLOUR
+        sta (menu_colour_ptr),y
+        dey
+        bpl .blank              ; the column before
+        ldx menu_row
+        lda SCREEN_LINE_LINKS,x
+        ora #LINE_OF_ITS_OWN
+        sta SCREEN_LINE_LINKS,x ; not joined to the row above
+        inc menu_row
+        lda menu_row
+        sec
+        sbc menu_top
+        cmp #MENU_ROWS
+        bne .next_row           ; more rows
+        lda menu_top
+        sta menu_row
+        tax
+        ldy #0
+        clc                     ; (set, not read)
+        jmp KERNAL_PLOT         ; ROM: the cursor there (and return from there)
+
+; menu_row_ptr and menu_colour_ptr: the start of row A in screen and
+; colour memory. (Y is kept.)
+!zone row_address
+row_address
+        tax
+        lda #<SCREEN
+        sta menu_row_ptr
+        lda #>SCREEN
+        sta menu_row_ptr+1
+        ; add a row's width for each row above it
+.next_row
+        dex
+        bmi .colour             ; all rows added
+        clc
+        lda menu_row_ptr
+        adc #SCREEN_WIDTH
+        sta menu_row_ptr
+        bcc .next_row           ; no carry into the high byte
+        inc menu_row_ptr+1
+        bne .next_row           ; (always taken) the next row
+.colour lda menu_row_ptr
+        sta menu_colour_ptr
+        lda menu_row_ptr+1
+        clc
+        adc #COLOUR_PAGES
+        sta menu_colour_ptr+1
+        rts
+
+; The menu's rows blank again, and the path to the format chosen printed
+; at the first: its system if that has more than one ("! IBM"), then the
+; format ("## pc (ms-dos, pc-dos)", or "# unix"). The cursor goes on
+; below it.
+!zone menu_path
+menu_path
+        jsr clear_menu          ; blank, the cursor at the first row
+        lda menu_open
+        beq .format             ; a system with one format
+        ldx #<m_tree_system
+        ldy #>m_tree_system
+        jsr print               ; "! "
+        ldx menu_system
+        lda system_text_low,x
+        ldy system_text_high,x
+        tax
+        jsr print               ; the system
+        jsr newline             ; ends its line
+        ldx #<m_tree_open
+        ldy #>m_tree_open
+        jsr print               ; "## "
+        jmp .text               ; then the format
+.format ldx #<m_tree_format
+        ldy #>m_tree_format
+        jsr print               ; "# "
+.text   ldx menu_format
+        lda variant_text_low,x
+        ldy variant_text_high,x
+        tax
+        jsr print               ; the format
+        jmp newline             ; ends its line (and return from there)
+
+; Ask for the file to make: a name, with a drive and/or a place before it
+; when it is not to go next to the source ("#9 name", "3:name",
+; "//dir/:name"). "@cmd" sends a disk command, as at the other prompts.
+; Returns with carry set for the back-arrow or an empty line. Otherwise
+; out_place and out_name are set, and logical file 14 is open as the
+; command channel if the target is on another drive.
+!zone ask_target_file
+ask_target_file
+        ; ask until a usable answer comes
+.ask_again
+        ldx #<m_to
+        ldy #>m_to
+        jsr print               ; the prompt
+        ldx #INPUT_MAX
+        jsr read_line           ; let the user type the answer
+        bcs .cancel             ; the back-arrow
+        lda in_place+PLACE_DEVICE ; the source's drive, unless "#n" is typed
+        sta device
+        jsr disk_command        ; a disk command?
+        bcc .not_command        ; no
+        jsr use_source_place    ; yes: done; the source's drive again
+        lda #LF_CMD
+        sta command_file
+        jsr open_command_channel ; (it answered before)
+        jmp .ask_again          ; and ask again
+.not_command
+        lda #FILE_NAME_MAX
+        sta name_max
+        jsr parse_file_spec     ; take the answer apart
+        bcs .ask_again          ; a bad entry: ask again
+        cmp #0
+        beq .cancel             ; an empty line
+        lda parts_name_len
+        beq .ask_again          ; a drive without a name: ask again
+        lda prefix_len
+        ora device_given
+        bne .copy_name          ; a drive or a prefix was typed
+        ldy #PREFIX_MAX
+        ; neither: the source's prefix, its length and characters
+.copy_prefix
+        lda in_place+PLACE_PREFIX_LEN,y
+        sta prefix_len,y
+        dey
+        bpl .copy_prefix        ; more bytes to copy
+.copy_name
+        ldy parts_name_len
+        sty out_name_len
+        dey
+        ; copy the name, last character first
+.name_char
+        lda parts_name,y
+        sta out_name,y
+        dey
+        bpl .name_char          ; more characters to copy
+        lda device              ; which command channel?
+        cmp in_place+PLACE_DEVICE
+        bne .other_drive        ; another drive: it needs its own
+        lda #LF_CMD2
+        jsr KERNAL_CLOSE        ; ROM: a second channel from before is not needed
+        lda #LF_CMD             ; the same drive: share logical file 15
+        sta command_file
+        bne .keep_place         ; (always taken) keep the place
+.other_drive
+        lda #LF_CMD2
+        sta command_file
+        jsr open_command_channel ; talk to the other drive
+        bcs .ask_again          ; no such drive: ask again
+.keep_place
+        ldy #PLACE_SIZE-1
+        ; keep the current place as the target's, byte by byte
+.copy_place
+        lda device,y
+        sta out_place,y
+        dey
+        bpl .copy_place         ; more bytes to copy
+        clc                     ; report: a name was given
+        rts
+.cancel sec                     ; report: none
+        rts
+
+; Make the source's place the current place.
+!zone use_source_place
+use_source_place
+        ldy #PLACE_SIZE-1
+        ; copy it byte by byte
+.copy_byte
+        lda in_place,y
+        sta device,y
+        dey
+        bpl .copy_byte          ; more bytes to copy
+        rts
+
+; Make the target's place the current place.
+!zone use_target_place
+use_target_place
+        ldy #PLACE_SIZE-1
+        ; copy it byte by byte
+.copy_byte
+        lda out_place,y
+        sta device,y
+        dey
+        bpl .copy_byte          ; more bytes to copy
+        rts
+
+; Is the file in cur_name there (in the current place)? It is opened and
+; closed again. Returns with carry set if not, after the drive's message.
+!zone source_exists
+source_exists
+        jsr dos_text_clear      ; build prefix + name
+        jsr dos_text_add_prefix ; where it is,
+        jsr dos_text_add_name   ; its name (any type)
+        lda #LF_SRC
+        jsr open_file           ; open it (a message if that fails)
+        bcs .done               ; not there
+        lda #LF_SRC
+        jsr KERNAL_CLOSE        ; ROM: close it again
+        clc                     ; report: there
+.done   rts
+
+; Has file 0 a vi64 cache with unsaved edits? Returns with carry set if
+; it has (it is listed, with advice), or if its directory cannot be read
+; (the reason is printed). A clean cache is marked for deleting.
+!zone no_unsaved_edits
+no_unsaved_edits
+        lda #0
+        sta scanning_parts      ; look for file 0
+        jsr scan_directory      ; does it have a cache?
+        bcs .done               ; the directory cannot be read
+        lda #0
+        sta first_file          ; file 0 only
+        sta last_file
+        jsr check_caches        ; with unsaved edits?
+.done   rts
+
+; Is the target (file 0, in the current place) there already? If it is,
+; ask whether to replace it. Returns with carry set if the user keeps it,
+; or if the drive reports another error (its message is shown).
+; out_exists says whether the target is there.
+!zone target_exists
+target_exists
+        lda #0
+        sta out_exists
+        jsr dos_text_clear      ; build prefix + name
+        jsr dos_text_add_prefix ; where it is,
+        jsr dos_text_add_name   ; its name (any type)
+        lda #LF_DST
+        jsr open_file_quietly   ; can it be opened?
+        bcs .not_open           ; no: why not?
+        lda #LF_DST
+        jsr KERNAL_CLOSE        ; ROM: it is there: close it again
+        inc out_exists
+        jsr print_file_name     ; "name exists. replace it (y/n)? "
+        ldx #<m_exists
+        ldy #>m_exists
+        jsr print               ; " exists. replace it (y/n)? "
+        jsr ask_yes_no          ; replace it?
+        bcs .go_ahead           ; yes
+        sec                     ; report: keep it
+        rts
+.not_open
+        lda drive_status_len
+        beq .no_drive           ; the drive did not answer
+        lda drive_status
+        cmp #NOT_FOUND_TENS
+        bne .error              ; not "62": another error
+        lda drive_status+1
+        cmp #NOT_FOUND_ONES
+        bne .error              ; not "62": another error
+.go_ahead
+        clc                     ; report: go ahead
+        rts
+.error  jsr print_drive_status  ; show what the drive says
+        sec                     ; report: stop
+        rts
+.no_drive
+        ldx #<m_no_device
+        ldy #>m_no_device
+        jsr print               ; the drive is gone
+        sec                     ; report: stop
+        rts
+
+;---------------------------------------------------------------- converting
+; Convert the source into conv.tmp next to the target, then put it in the
+; target's place: the old target is deleted, with its clean vi64 cache,
+; and conv.tmp renamed. A geoWrite target takes two passes: the first
+; measures the pages, which the CVT file lists before them.
+!zone convert_file
+convert_file
+        ldx #<m_converting
+        ldy #>m_converting
+        jsr print               ; "converting..."
+        lda #1
+        sta work_started        ; files are being changed from now on
+        jsr use_target_place    ; conv.tmp goes next to the target
+        jsr open_temp           ; open it
+        lda out_format
+        cmp #FORMAT_GEOWRITE
+        bne .last_pass          ; one pass is enough
+        lda #1                  ; geoWrite: a first pass to measure the pages
+        sta counting
+        jsr convert_pass        ; measure them
+        lda #0
+        sta counting
+.last_pass
+        jsr convert_pass        ; convert and write
+        jsr flush_output        ; the rest of the buffer
+        lda #LF_DST
+        jsr KERNAL_CLOSE        ; ROM: close conv.tmp
+        lda #0
+        sta output_open
+        jsr use_target_place    ; from here on everything is in the target's place
+        jsr check_write_ok      ; did the drive take all of it?
+        bcc .replace            ; yes
+        jsr delete_temp         ; no (the reason is printed): drop conv.tmp
+        jmp quit                ; and leave; the target is as it was
+.replace
+        ldx #0
+        jsr make_name           ; the target's name
+        lda out_exists
+        beq .rename             ; there is no old target
+        clc
+        jsr delete_file         ; delete the old one
+.rename jsr dos_text_clear      ; build "R" + prefix (or ":") + name "=conv.tmp"
+        lda #DOS_RENAME
+        jsr dos_text_add        ; "R",
+        jsr dos_text_add_prefix_colon ; the place,
+        jsr dos_text_add_name   ; the new name,
+        lda #PET_EQUALS
+        jsr dos_text_add        ; "=",
+        ldx #<s_temp_name
+        ldy #>s_temp_name
+        jsr dos_text_add_string ; the old name
+        jsr send_command        ; rename it
+        bcs .rename_failed      ; the drive did not answer
+        cmp #DOS_FIRST_ERROR
+        bcc .renamed            ; renamed
+        jsr print_drive_status  ; the drive refused: show why
+.rename_failed
+        ldx #<m_in_temp
+        ldy #>m_in_temp
+        jsr print               ; say where the converted text is
+        lda #0                  ; nothing to undo now
+        sta work_started
+        jmp quit                ; and leave
+.renamed
+        lda #0                  ; done changing files
+        sta work_started
+        sta first_file          ; the target's clean vi64 cache goes too
+        sta last_file
+        jsr delete_clean_caches ; delete it
+        ldx #<m_made
+        ldy #>m_made
+        jsr print               ; "made "
+        jsr print_file_name     ; the target's name
+        jsr newline             ; end the line
+        jsr show_totals         ; "1234 lines, 56789 bytes"
+        jmp newline             ; a blank line before the next question (and return)
+
+; Open conv.tmp next to the target (the current place): a PRG file for
+; SpeedScript and a screen dump, a SEQ file for the others. An error ends
+; the program.
+!zone open_temp
+open_temp
+        jsr dos_text_clear      ; build "@" + prefix (or ":") + "conv.tmp,s,w"
+        lda #DOS_REPLACE
+        jsr dos_text_add        ; "@": replace an old conv.tmp,
+        jsr dos_text_add_prefix_colon ; where it goes,
+        ldx #<s_temp_name
+        ldy #>s_temp_name
+        jsr dos_text_add_string ; its name,
+        ldx #<s_seq_write
+        ldy #>s_seq_write
+        lda out_format
+        cmp #FORMAT_SPEEDSCRIPT
+        beq .prg                ; a PRG file
+        cmp #FORMAT_SCREEN
+        bne .add_type           ; a SEQ file
+.prg    ldx #<s_prg_write
+        ldy #>s_prg_write
+.add_type
+        jsr dos_text_add_string ; its type, for writing
+        lda #LF_DST
+        jsr open_file           ; open it
+        bcc .open               ; open
+        jmp quit                ; not open (the reason is printed): leave
+.open   lda #1
+        sta output_open
+        lda #<OUT_BUF           ; the output buffer is empty
+        sta out_pos
+        lda #>OUT_BUF
+        sta out_pos+1
+        rts
+
+; Delete conv.tmp (in the current place).
+delete_temp
+        jsr dos_text_clear      ; build "S" + prefix (or ":") + "conv.tmp"
+        lda #DOS_SCRATCH
+        jsr dos_text_add        ; "S",
+        jsr dos_text_add_prefix_colon ; the place,
+        ldx #<s_temp_name
+        ldy #>s_temp_name
+        jsr dos_text_add_string ; the name
+        jmp send_command        ; send it (and return from there)
+
+; Called by quit. After a stop or an error: delete conv.tmp, and say that
+; the target is as it was.
+!zone cleanup
+cleanup lda #MEMORY_NORMAL      ; BASIC's ROM back for BASIC
+        sta CPU_PORT
+        lda #LF_BLOCK
+        jsr KERNAL_CLOSE        ; ROM: the buffer channel, if it is open
+        lda output_open
+        beq .closed             ; conv.tmp is not open
+        lda #LF_DST
+        jsr KERNAL_CLOSE        ; ROM: close it
+        lda #0
+        sta output_open
+        jsr use_target_place    ; it is next to the target
+        jsr delete_temp         ; delete it
+.closed lda work_started
+        beq .done               ; nothing was being changed
+        jsr print_file_name     ; "name is unchanged."
+        ldx #<m_unchanged
+        ldy #>m_unchanged
+        jsr print               ; " is unchanged."
+.done   rts
+
+; One pass over the source: open it, let the reader for its format turn
+; it into PETSCII and the writer for the target's format turn that into
+; the target's bytes, and close it. The lines and bytes are counted.
+!zone convert_pass
+convert_pass
+        lda #0
+        ldx #total_bytes+2-total_lines
+        ; clear the counters total_lines and total_bytes, byte by byte
+.clear_counters
+        sta total_lines,x
+        dex
+        bpl .clear_counters     ; more bytes to clear
+        ldx #pass_state_end-pass_state-1
+        ; clear the state the core keeps for the readers, byte by byte
+.clear_state
+        sta pass_state,x
+        dex
+        bpl .clear_state        ; more bytes to clear
+        lda #<petscii_writer    ; the writer every character goes to: built
+        sta writer_vector       ; in for PETSCII, else the module's
+        lda #>petscii_writer
+        sta writer_vector+1
+        lda out_format
+        beq .writer_known       ; PETSCII
+        lda #<WRITER_CHAR
+        sta writer_vector
+        lda #>WRITER_CHAR
+        sta writer_vector+1
+.writer_known
+        jsr use_source_place    ; the source's drive and place
+        jsr open_source         ; open it
+        lda out_format
+        beq .started            ; PETSCII has no start
+        jsr WRITER_START        ; the start of the target's file
+.started
+        lda in_format
+        bne .module_reader      ; a module reads it
+        jsr petscii_reader      ; PETSCII: read it here
+        jmp .read               ; then end the file
+.module_reader
+        jsr READER_ENTRY        ; read and convert all of the source
+.read   lda out_format
+        beq .ended              ; PETSCII has no end
+        jsr WRITER_END          ; the end of the target's file
+.ended
+        lda #LF_SRC
+        jsr KERNAL_CLOSE        ; ROM: close the source
+        lda #LF_BLOCK
+        jsr KERNAL_CLOSE        ; ROM: and the buffer channel, if it was used
+        lda line_open
+        beq .done               ; the last line ended with a RETURN
+        jsr count_line          ; a last line without one counts too
+.done   rts
+
+; Nothing to do (a writer module's start or end may jump here).
+do_nothing
+        rts
+
+; Open the source (in the current place) for reading, with any type. An
+; error ends the program.
+!zone open_source
+open_source
+        jsr dos_text_clear      ; build prefix + name
+        jsr dos_text_add_prefix ; where it is,
+        ldy #0
+        ; add its name, character by character
+.name_char
+        cpy in_name_len
+        beq .open_it            ; all of it
+        lda in_name,y
+        jsr dos_text_add        ; one character
+        iny
+        bne .name_char          ; the next one
+.open_it
+        lda #LF_SRC
+        jsr open_file           ; open it
+        bcc .open               ; open
+        jmp quit                ; not open (the reason is printed): leave
+.open   lda #<IN_BUF            ; nothing read yet
+        sta in_pos
+        sta in_end
+        lda #>IN_BUF
+        sta in_pos+1
+        sta in_end+1
+        lda #0
+        sta in_eof
+        rts
+
+;---------------------------------------------------------------- reading and writing
+; The next byte of the source in A (Y is changed). Returns with carry set
+; at the end of the file.
+!zone in_byte
+in_byte
+        lda in_pos
+        cmp in_end
+        bne .take               ; bytes are left in the buffer
+        lda in_pos+1
+        cmp in_end+1
+        bne .take               ; bytes are left in the buffer
+        jsr fill_input          ; read more
+        bcs .done               ; the file has ended
+.take   ldy #0
+        lda (in_pos),y
+        inc in_pos
+        bne .taken              ; still within the same 256 bytes
+        inc in_pos+1
+.taken  clc                     ; report: a byte
+.done   rts
+
+; Fill the input buffer from the source (LF_SRC). Returns with carry set
+; if the file has no more data. A read error is reported and ends the
+; program. RUN/STOP is checked every 256 bytes.
+!zone fill_input
+fill_input
+        lda in_eof
+        bne .no_more            ; the file's last byte was read before
+        lda #<IN_BUF
+        sta in_pos
+        lda #>IN_BUF
+        sta in_pos+1
+        ldx #LF_SRC
+        jsr KERNAL_CHKIN        ; ROM: read from the source
+        bcs .failed             ; not possible
+        lda #0
+        sta IO_STATUS
+        ; read byte after byte until the buffer is full or the file ends
+.read_byte
+        jsr KERNAL_CHRIN        ; ROM: one byte of the file
+        ldy #0
+        sta (in_pos),y
+        inc in_pos
+        bne .check_status       ; still within the same 256 bytes
+        inc in_pos+1
+        jsr check_stop_key      ; every 256 bytes: has RUN/STOP been pressed?
+.check_status
+        lda IO_STATUS
+        bne .status_set         ; the end of the file, or an error
+        lda in_pos+1
+        cmp #>IN_BUF_END
+        bne .read_byte          ; room for more
+        beq .filled             ; (always taken) the buffer is full
+.status_set
+        and #IO_ERRORS
+        bne .failed             ; a time-out, or no drive: a read error
+        lda #1                  ; the end of the file: its last byte is in
+        sta in_eof
+.filled jsr KERNAL_CLRCHN       ; ROM: back to the keyboard
+        lda in_pos              ; the data ends here
+        sta in_end
+        lda in_pos+1
+        sta in_end+1
+        lda #<IN_BUF            ; and starts at the beginning
+        sta in_pos
+        lda #>IN_BUF
+        sta in_pos+1
+        clc                     ; report: read
+        rts
+.no_more
+        sec                     ; report: no more data
+        rts
+.failed jsr KERNAL_CLRCHN       ; ROM: back to the keyboard
+        jmp report_read_error   ; say so, and leave
+
+; Write A to the target, through the output buffer, and count it. In the
+; first of two passes nothing is written. X and Y may change.
+!zone out_byte
+out_byte
+        ldy counting
+        bne .done               ; the first pass: only measuring
+        sta (out_pos),y         ; (Y is 0)
+        jsr count_byte          ; one byte more
+        inc out_pos
+        bne .done               ; still within the same 256 bytes
+        inc out_pos+1
+        lda out_pos+1
+        cmp #>OUT_BUF_END
+        bne .done               ; room for more
+        jmp flush_output        ; the buffer is full: write it (and return)
+.done   rts
+
+; Write the output buffer to the target (LF_DST) and empty it. RUN/STOP
+; is checked every 256 bytes.
+!zone flush_output
+flush_output
+        lda #<OUT_BUF
+        sta data_ptr
+        lda #>OUT_BUF
+        sta data_ptr+1
+        ldx #LF_DST
+        jsr KERNAL_CHKOUT       ; ROM: write to the target
+        bcs .failed             ; not possible
+        ; write byte after byte up to out_pos
+.next_byte
+        lda data_ptr
+        cmp out_pos
+        bne .write_byte         ; not there yet
+        lda data_ptr+1
+        cmp out_pos+1
+        beq .written            ; all written
+.write_byte
+        ldy #0
+        lda (data_ptr),y
+        jsr KERNAL_CHROUT       ; ROM: write the byte to the file
+        inc data_ptr
+        bne .next_byte          ; still within the same 256 bytes
+        inc data_ptr+1
+        jsr check_stop_key      ; every 256 bytes: has RUN/STOP been pressed?
+        jmp .next_byte          ; on to the next byte
+.written
+        jsr KERNAL_CLRCHN       ; ROM: back to keyboard and screen
+        lda #<OUT_BUF           ; the buffer is empty again
+        sta out_pos
+        lda #>OUT_BUF
+        sta out_pos+1
+        rts
+.failed jsr KERNAL_CLRCHN       ; ROM: back to keyboard and screen
+        ldx #<m_no_device
+        ldy #>m_no_device
+        jsr print               ; the drive is gone
+        jmp quit                ; leave
+
+; Write A bytes from the address in X/Y to the target.
+!zone out_bytes
+out_bytes
+        stx table_ptr
+        sty table_ptr+1
+        sta run_left
+        lda #0
+        sta run_index
+        ; one byte after another
+.next_byte
+        lda run_left
+        beq .done               ; all written
+        ldy run_index
+        lda (table_ptr),y
+        jsr out_byte            ; write it
+        inc run_index
+        dec run_left
+        jmp .next_byte          ; on to the next
+.done   rts
+
+; Write A zeros to the target.
+!zone out_zeros
+out_zeros
+        sta run_left
+        ; one zero after another
+.next_zero
+        lda run_left
+        beq .done               ; all written
+        lda #0
+        jsr out_byte            ; one zero
+        dec run_left
+        jmp .next_zero          ; on to the next
+.done   rts
+
+; Pass the PETSCII character in A to the writer for the target's format,
+; counting the lines and keeping the column of the line being made.
+!zone emit
+emit    cmp #PET_RETURN
+        bne .character          ; not the end of a line
+        pha
+        jsr count_line          ; a line ends
+        lda #0
+        sta in_column
+        sta line_open
+        pla
+        jmp (writer_vector)     ; write it (and return from there)
+.character
+        inc in_column
+        ldx #1
+        stx line_open
+        jmp (writer_vector)     ; write it (and return from there)
+
+; Blanks up to the next column that is a multiple of 8 (at least one):
+; a TAB.
+!zone expand_tab
+expand_tab
+        ; one blank after another
+.blank  lda #PET_SPACE
+        jsr emit                ; one blank
+        lda in_column
+        and #TAB_WIDTH-1
+        bne .blank              ; not at a tab stop yet
+        rts
+
+
+;---------------------------------------------------------------- PETSCII
+; Read PETSCII as it is.
+!zone petscii_reader
+petscii_reader
+        ; one byte after another until the file ends
+.next_byte
+        jsr in_byte             ; the next byte
+        bcs .done               ; the end of the file
+        jsr emit                ; as it is
+        jmp .next_byte          ; on to the next
+.done   rts
+
+; Write PETSCII as it is.
+petscii_writer
+        jmp out_byte            ; as it is (and return from there)
+
+
+; One byte of ASCII (for the modules that read ASCII or turn bytes into
+; it: ASCII, EBCDIC, CP/M, Apple II): CR, LF, CR LF and LF CR (the BBC
+; Micro's) each end a line, so CR LF CR LF is two line ends and so is
+; LF CR LF CR; TAB goes on to the next column that is a multiple of
+; 8; from $80 up the bytes are UTF-8 (or Latin-1): a character's first
+; byte ($c0-$ff) gives a "?", the others are dropped.
+!zone text_in
+text_in cmp #ASCII_CR
+        bne .not_cr             ; not a CR
+        ldx #LAST_CR            ; (an LF after it is part of the line end)
+        ldy #LAST_LF            ; LF CR: the LF has ended the line
+        bne .line_end           ; (always taken)
+.not_cr cmp #ASCII_LF
+        bne .not_lf             ; not an LF
+        ldx #LAST_LF            ; (a CR after it is part of the line end)
+        ldy #LAST_CR            ; CR LF: the CR has ended the line
+.line_end
+        cpy last_cr
+        beq .second             ; the second of a pair
+        stx last_cr
+        lda #PET_RETURN
+        jmp emit                ; the line ends (and return from there)
+.second lda #0                  ; part of the line end before: nothing
+        sta last_cr             ; (and the next CR or LF ends a line)
+        rts
+.not_lf ldx #0
+        stx last_cr
+        cmp #ASCII_TAB
+        bne .not_tab            ; not a TAB
+        jmp expand_tab          ; blanks to the next tab stop (and return)
+.not_tab
+        cmp #UTF8_FIRST
+        bcc .below_utf8         ; below $c0
+        lda #PET_QUESTION       ; a character PETSCII lacks
+        jmp emit                ; (and return from there)
+.below_utf8
+        cmp #ASCII_HIGH
+        bcs .drop               ; $80-$bf: dropped
+        tax
+        lda ascii_to_pet,x
+        beq .drop               ; a control code: dropped
+        jmp emit                ; the character (and return from there)
+.drop   rts
+
+
+
+
+
+
+
+; If reversed text is being read (a SpeedScript format command, ATASCII's
+; inverse video), end it (RVS OFF).
+!zone reverse_ends
+reverse_ends
+        lda in_rvs
+        beq .done               ; none
+        lda #0
+        sta in_rvs
+        lda #PET_RVS_OFF
+        jmp emit                ; it ends (and return from there)
+.done   rts
+
+
+
+
+
+
+
+
+
+
+
+
+;---------------------------------------------------------------- modules
+; Load the modules the two formats need (PETSCII needs none). Returns with
+; carry set if one cannot be loaded and the user gives up.
+!zone load_modules
+load_modules
+        lda in_format
+        ldx #0                  ; the reader
+        jsr load_module         ; load it if needed
+        bcs .done               ; the user gave up
+        lda out_format
+        ldx #1                  ; the writer
+        jmp load_module         ; load it if needed (and return from there)
+.done   rts
+
+; Load the module for format A, its reader (X = 0) or writer (X = 1),
+; unless it is in memory already. When it cannot be loaded, say so and
+; ask where the modules are, until one loads or the user gives up (carry
+; set).
+!zone load_module
+load_module
+        sta mod_format
+        stx mod_kind
+        cmp #FORMAT_PETSCII
+        beq .loaded             ; PETSCII is built in
+        jsr module_in_memory    ; there already?
+        bcc .loaded             ; yes
+        ; load it, asking where the modules are until it loads
+.try_load
+        jsr load_module_file    ; load it
+        bcc .check              ; loaded
+        jsr ask_module_place    ; not found: where are they?
+        bcc .try_load           ; there: try again
+        rts                     ; the user gives up (carry set)
+.check  jsr module_in_memory    ; is it one of ours?
+        bcc .loaded             ; yes
+        lda #0                  ; no: it must not be taken for one
+        tay
+        sta (table_ptr),y
+        jsr print_module_name   ; "conv.r.ascii is not for this conv."
+        ldx #<m_not_ours
+        ldy #>m_not_ours
+        jsr print               ; say so
+        jsr ask_module_place    ; where are the right ones?
+        bcc .try_load           ; there: try again
+        rts                     ; the user gives up (carry set)
+.loaded clc                     ; report: in memory
+        rts
+
+; Is the module mod_kind for mod_format in its area, made for this CONV?
+; Returns with carry clear if it is; table_ptr points to the area.
+!zone module_in_memory
+module_in_memory
+        lda #<READER_AREA       ; the area, and the header it must have
+        sta table_ptr
+        lda #>READER_AREA
+        sta table_ptr+1
+        lda #MODULE_READER
+        ldx mod_kind
+        beq .have_area          ; a reader
+        lda #<WRITER_AREA
+        sta table_ptr
+        lda #>WRITER_AREA
+        sta table_ptr+1
+        lda #MODULE_WRITER
+.have_area
+        sta mod_header          ; "r" or "w",
+        lda mod_format
+        sta mod_header+1        ; the format,
+        lda #<emit              ; and this CONV's addresses
+        sta mod_header+2
+        lda #>emit
+        sta mod_header+3
+        lda #<program_vars_end
+        sta mod_header+4
+        lda #>program_vars_end
+        sta mod_header+5
+        ldy #MODULE_HEADER_LEN-1
+        ; compare the header, last byte first
+.compare
+        lda (table_ptr),y
+        cmp mod_header,y
+        bne .not_there          ; different
+        dey
+        bpl .compare            ; more to compare
+        clc                     ; report: there
+        rts
+.not_there
+        sec                     ; report: not there
+        rts
+
+; LOAD the module's file (the modules' prefix + "conv.r.NAME" or
+; "conv.w.NAME") from the modules' drive into its area. Returns with carry
+; set if it cannot be loaded, after saying so.
+!zone load_module_file
+load_module_file
+        jsr dos_text_clear      ; build prefix + name
+        ldy #0
+        ; the prefix, character by character
+.prefix_char
+        cpy mod_prefix_len
+        beq .add_name           ; all of it
+        lda mod_prefix,y
+        jsr dos_text_add        ; one character
+        iny
+        bne .prefix_char        ; the next one
+.add_name
+        jsr module_name_text    ; "conv.r.ascii"
+        lda #LF_LOAD
+        ldx mod_device
+        ldy #0                  ; load to the address given
+        jsr KERNAL_SETLFS       ; ROM: the drive
+        lda dos_text_len
+        ldx #<dos_text
+        ldy #>dos_text
+        jsr KERNAL_SETNAM       ; ROM: the name
+        jsr module_in_memory    ; (where it goes: table_ptr)
+        lda #0                  ; load, not verify
+        ldx table_ptr
+        ldy table_ptr+1
+        jsr KERNAL_LOAD         ; ROM: load it
+        bcs .failed             ; not loaded
+        rts                     ; loaded (carry clear)
+.failed jsr print_module_name   ; "conv.r.ascii not found on drive 8."
+        ldx #<m_not_found_on
+        ldy #>m_not_found_on
+        jsr print               ; " not found on drive "
+        lda mod_device
+        jsr print_number_a      ; the drive
+        ldx #<m_period
+        ldy #>m_period
+        jsr print               ; "."
+        sec                     ; report: not loaded
+        rts
+
+; Add the module's name to the text for the drive ("conv.r.ascii").
+!zone module_name_text
+module_name_text
+        ldx #<s_module
+        ldy #>s_module
+        jsr dos_text_add_string ; "conv."
+        lda #MODULE_READER
+        ldx mod_kind
+        beq .add_kind           ; a reader: "r"
+        lda #MODULE_WRITER      ; a writer: "w"
+.add_kind
+        jsr dos_text_add        ; the kind,
+        lda #PET_DOT
+        jsr dos_text_add        ; ".",
+        ldx mod_format
+        lda format_names_low,x
+        ldy format_names_high,x
+        tax
+        jmp dos_text_add_string ; the format's name (and return from there)
+
+; Print the module's name.
+!zone print_module_name
+print_module_name
+        jsr dos_text_clear      ; build it
+        jsr module_name_text    ; in the text for the drive
+        ldx #0
+        ; print it character by character
+.next_char
+        cpx dos_text_len
+        beq .done               ; all of it
+        lda dos_text,x
+        jsr KERNAL_CHROUT       ; ROM: one character
+        inx
+        bne .next_char          ; the next one
+.done   rts
+
+; Print A as a decimal number.
+print_number_a
+        sta number
+        lda #0                  ; (as wide as it is)
+        sta number+1
+        sta number+2
+        jmp print_number        ; print it (and return from there)
+
+; Ask where the modules are: a drive and/or a place ("#9", "//tools/:",
+; "#9 3:"). Returns with carry set for the back-arrow or an empty line.
+; The answer is kept under the KERNAL until the C64 is switched off, so
+; the next run of CONV finds the modules there.
+!zone ask_module_place
+ask_module_place
+        ; ask until a place is given
+.ask_again
+        ldx #<m_modules_on
+        ldy #>m_modules_on
+        jsr print               ; the prompt
+        ldx #INPUT_MAX
+        jsr read_line           ; let the user type the answer
+        bcs .cancel             ; the back-arrow
+        lda mod_device          ; the modules' drive, unless "#n" is typed
+        sta device
+        lda #FILE_NAME_MAX
+        sta name_max
+        lda #1
+        sta name_optional       ; a place alone is the answer
+        jsr parse_file_spec     ; take the answer apart
+        ldx #0
+        stx name_optional
+        bcs .ask_again          ; a bad entry: ask again
+        cmp #0
+        beq .cancel             ; an empty line
+        lda parts_name_len
+        beq .take_place         ; a place, no name: right
+        ldx #<m_place_only
+        ldy #>m_place_only
+        jsr print               ; a name: say what is wanted
+        jmp .ask_again          ; and ask again
+.take_place
+        lda device
+        sta mod_device
+        ldy #PREFIX_MAX
+        ; take the prefix, its length and characters
+.copy_prefix
+        lda prefix_len,y
+        sta mod_prefix_len,y
+        dey
+        bpl .copy_prefix        ; more bytes to copy
+        jsr use_target_place    ; the current place as it was
+        jsr module_place_save   ; keep the answer
+        clc                     ; report: a place
+        rts
+.cancel jsr use_target_place    ; the current place as it was
+        sec                     ; report: none
+        rts
+
+; Take the modules' place from the RAM under the KERNAL if it is there
+; (its magic and sum are right); otherwise the drive CONV came from, in
+; its current folder or partition.
+!zone module_place_load
+module_place_load
+        sei                     ; no interrupts while the KERNAL is away
+        lda #MEMORY_NO_ROMS
+        sta CPU_PORT
+        ldx #MODULE_PLACE_LEN-1
+        ; copy the block, byte by byte
+.copy_byte
+        lda MODULE_PLACE,x
+        sta mod_block,x
+        dex
+        bpl .copy_byte          ; until all of it is copied
+        lda #MEMORY_NO_BASIC    ; the KERNAL back
+        sta CPU_PORT
+        cli
+        jsr module_place_sum    ; is the sum right?
+        cmp mod_block+MODULE_PLACE_LEN-1
+        bne .unknown            ; no
+        ldx #MODULE_MAGIC_LEN-1
+        ; and the magic? compare it, last byte first
+.check_magic
+        lda mod_block,x
+        cmp module_magic,x
+        bne .unknown            ; no
+        dex
+        bpl .check_magic        ; more to compare
+        ldx #PREFIX_MAX+1
+        ; it is: take the drive, the prefix's length and the prefix
+.take_place
+        lda mod_block+MODULE_MAGIC_LEN,x
+        sta mod_device,x
+        dex
+        bpl .take_place         ; more bytes to copy
+        rts
+.unknown
+        lda device              ; the drive CONV came from,
+        sta mod_device
+        lda #0                  ; as it is now
+        sta mod_prefix_len
+        rts
+
+; Keep the modules' place in the RAM under the KERNAL.
+!zone module_place_save
+module_place_save
+        ldx #MODULE_MAGIC_LEN-1
+        ; the magic, byte by byte
+.magic_byte
+        lda module_magic,x
+        sta mod_block,x
+        dex
+        bpl .magic_byte         ; more to copy
+        ldx #PREFIX_MAX+1
+        ; the drive, the prefix's length and the prefix
+.place_byte
+        lda mod_device,x
+        sta mod_block+MODULE_MAGIC_LEN,x
+        dex
+        bpl .place_byte         ; more to copy
+        jsr module_place_sum    ; and the sum
+        sta mod_block+MODULE_PLACE_LEN-1
+        sei                     ; no interrupts while the KERNAL is away
+        lda #MEMORY_NO_ROMS
+        sta CPU_PORT
+        ldx #MODULE_PLACE_LEN-1
+        ; copy the block, byte by byte
+.copy_byte
+        lda mod_block,x
+        sta MODULE_PLACE,x
+        dex
+        bpl .copy_byte          ; until all of it is copied
+        lda #MEMORY_NO_BASIC    ; the KERNAL back
+        sta CPU_PORT
+        cli
+        rts
+
+; The sum of the block's bytes before the last, in A.
+!zone module_place_sum
+module_place_sum
+        lda #0
+        ldx #MODULE_PLACE_LEN-2
+        clc
+        ; add them up
+.add_byte
+        adc mod_block,x
+        dex
+        bpl .add_byte           ; more to add
+        rts
+
+module_magic
+        !pet "vmod"             ; the modules' place starts so
+
+; The modules' file names, after "conv.r." or "conv.w.", in the order of
+; FORMAT_... (PETSCII has none).
+format_names_low
+        !byte <s_none, <s_ascii, <s_baudot, <s_ebcdic, <s_speedscr
+        !byte <s_geowrite, <s_cpm, <s_atascii, <s_apple, <s_screen
+        !byte <s_zx81, <s_spectrum
+format_names_high
+        !byte >s_none, >s_ascii, >s_baudot, >s_ebcdic, >s_speedscr
+        !byte >s_geowrite, >s_cpm, >s_atascii, >s_apple, >s_screen
+        !byte >s_zx81, >s_spectrum
+s_none      !byte 0
+s_ascii     !pet "ascii", 0
+s_baudot    !pet "baudot", 0
+s_ebcdic    !pet "ebcdic", 0
+s_speedscr  !pet "speedscr", 0
+s_geowrite  !pet "geowrite", 0
+s_cpm       !pet "cpm", 0
+s_atascii   !pet "atascii", 0
+s_apple     !pet "apple", 0
+s_screen    !pet "screen", 0
+s_zx81      !pet "zx81", 0
+s_spectrum  !pet "spectrum", 0
+s_module    !pet "conv.", 0
+
+;---------------------------------------------------------------- texts
+s_temp_name !pet "conv.tmp", 0
+s_prg_write !pet ",p,w", 0
+m_title     !pet "conv: convert a text file.", PET_RETURN
+            !pet "geowrite is written as a cvt file:", PET_RETURN
+            !pet "convert 2.5 makes it a document.", PET_RETURN
+            !pet "#9 name: drive 9. _ or return: quit.", PET_RETURN
+            !pet "@cmd: disk command. @$: directory.", PET_RETURN
+            !pet "formats: cursor keys and return.", PET_RETURN, PET_RETURN, 0
+m_from      !pet "from file: ", 0
+m_colours   !pet "colour memory too (y/n)? ", 0
+m_to        !pet "to file: ", 0
+; The menu: the systems, PETSCII first, then by maker or system. Each
+; has its text (a system with one format: that format's), its first
+; format in variant_format and how many it has.
+system_text_low
+        !byte <t_petscii, <t_acorn, <t_apple, <t_atari, <t_commodore, <t_cpm
+        !byte <t_dec, <t_ibm, <t_sinclair, <t_teletype, <t_unix
+system_text_high
+        !byte >t_petscii, >t_acorn, >t_apple, >t_atari, >t_commodore, >t_cpm
+        !byte >t_dec, >t_ibm, >t_sinclair, >t_teletype, >t_unix
+system_first
+        !byte 0, 1, 3, 6, 7, 12, 13, 14, 17, 21, 23
+system_count
+        !byte 1, 2, 3, 1, 5, 1, 1, 3, 4, 2, 1
+; the formats (FORMAT_...), their options and texts, system by system
+; (PETSCII; Acorn: BBC Micro, RISC OS; Apple: DOS 3.3, ProDOS, Mac;
+; Atari; Commodore: SpeedScript, geoWrite, three screens; CP/M; DEC; IBM:
+; PC, EBCDIC lines, cards; Sinclair: ZX81, ZX80, Spectrum, Tasword;
+; Teletype: ITA2, US TTY; Unix)
+variant_format
+        !byte FORMAT_PETSCII
+        !byte FORMAT_ASCII, FORMAT_ASCII
+        !byte FORMAT_APPLE, FORMAT_APPLE, FORMAT_ASCII
+        !byte FORMAT_ATASCII
+        !byte FORMAT_SPEEDSCRIPT, FORMAT_GEOWRITE
+        !byte FORMAT_SCREEN, FORMAT_SCREEN, FORMAT_SCREEN
+        !byte FORMAT_CPM
+        !byte FORMAT_ASCII
+        !byte FORMAT_ASCII, FORMAT_EBCDIC, FORMAT_EBCDIC
+        !byte FORMAT_ZX81, FORMAT_ZX81
+        !byte FORMAT_SPECTRUM, FORMAT_SPECTRUM
+        !byte FORMAT_BAUDOT, FORMAT_BAUDOT
+        !byte FORMAT_ASCII
+variant_option
+        !byte 0
+        !byte EOL_CR|ASCII_BBC, EOL_LF|ASCII_LATIN1
+        !byte APPLE_DOS, APPLE_PRODOS, EOL_CR
+        !byte 0
+        !byte 0, 0
+        !byte SCREEN_C64, SCREEN_VIC20, SCREEN_80
+        !byte 0
+        !byte EOL_CRLF
+        !byte EOL_CRLF, EBCDIC_LINES, EBCDIC_RECORDS
+        !byte ZX_ZX81, ZX_ZX80
+        !byte SPECTRUM_TEXT, SPECTRUM_TASWORD
+        !byte VARIANT_ITA2, VARIANT_USTTY
+        !byte EOL_LF
+variant_text_low
+        !byte <t_petscii, <t_bbc, <t_riscos, <t_dos33, <t_prodos, <t_mac
+        !byte <t_atari, <t_speedscript, <t_geowrite, <t_c64, <t_vic20, <t_80
+        !byte <t_cpm, <t_dec, <t_pc, <t_lines, <t_cards, <t_zx81, <t_zx80
+        !byte <t_spectrum, <t_tasword, <t_ita2, <t_ustty, <t_unix
+variant_text_high
+        !byte >t_petscii, >t_bbc, >t_riscos, >t_dos33, >t_prodos, >t_mac
+        !byte >t_atari, >t_speedscript, >t_geowrite, >t_c64, >t_vic20, >t_80
+        !byte >t_cpm, >t_dec, >t_pc, >t_lines, >t_cards, >t_zx81, >t_zx80
+        !byte >t_spectrum, >t_tasword, >t_ita2, >t_ustty, >t_unix
+; the menu's texts (a system's name in capitals, a format's not)
+t_petscii   !pet "petscii (cbm ascii)", 0
+t_acorn     !pet "Acorn", 0
+t_bbc       !pet "bbc micro (beeb)", 0
+t_riscos    !pet "risc os (arthur)", 0
+t_apple     !pet "Apple", 0
+t_dos33     !pet "apple ii dos 3.3", 0
+t_prodos    !pet "apple ii prodos (prodos 8)", 0
+t_mac       !pet "macintosh (mac)", 0
+t_atari     !pet "atari (atascii)", 0
+t_commodore !pet "Commodore", 0
+t_speedscript
+            !pet "speedscript", 0
+t_geowrite  !pet "geowrite", 0
+t_c64       !pet "c64 screen (commodore 64)", 0
+t_vic20     !pet "vic-20 screen (vc-20, vic-1001)", 0
+t_80        !pet "80 column screen (pet, c128 vdc)", 0
+t_cpm       !pet "cp/m", 0
+t_dec       !pet "dec (digital)", 0
+t_ibm       !pet "IBM", 0
+t_pc        !pet "pc (ms-dos, pc-dos)", 0
+t_lines     !pet "ebcdic lines (cp037)", 0
+t_cards     !pet "ebcdic cards (punched cards)", 0
+t_sinclair  !pet "Sinclair", 0
+t_zx81      !pet "zx81 (timex sinclair 1000)", 0
+t_zx80      !pet "zx80", 0
+t_spectrum  !pet "spectrum (zx spectrum)", 0
+t_tasword   !pet "tasword (tasword two)", 0
+t_teletype  !pet "Teletype", 0
+t_ita2      !pet "ita2 (baudot-murray)", 0
+t_ustty     !pet "us tty", 0
+t_unix      !pet "unix", 0
+; the tree's marks: a format, a system with more than one, a format of an
+; open system
+m_markers
+m_tree_format
+            !pet "# ", 0
+m_tree_system
+            !pet "! ", 0
+m_tree_open !pet "## ", 0
+MARK_FORMAT     = m_tree_format-m_markers
+MARK_SYSTEM     = m_tree_system-m_markers
+MARK_OPEN       = m_tree_open-m_markers
+m_exists    !pet " exists.", PET_RETURN, "replace it (y/n)? ", 0
+m_not_ours  !pet " is not for this conv.", PET_RETURN, 0
+m_not_found_on
+            !pet " not found on drive ", 0
+m_period    !pet ".", PET_RETURN, 0
+m_modules_on
+            !pet "conv's modules are on: ", 0
+m_place_only
+            !pet "a drive or place, such as #9 //tools/:", PET_RETURN, 0
+m_converting
+            !pet "converting...", PET_RETURN, 0
+m_made      !pet "made ", 0
+m_unchanged !pet " is unchanged.", PET_RETURN, 0
+m_in_temp   !pet "the converted text is in conv.tmp", PET_RETURN, 0
+
+;---------------------------------------------------------------- variables
+; CONV's variables follow the shared ones (main clears them).
+conv_vars     = vars_end
+in_format     = conv_vars       ; the source's format (FORMAT_...)
+out_format    = in_format+1     ; the target's format
+in_option     = out_format+1    ; the answer to the source format's question
+out_option    = in_option+1     ; the answer to the target format's question
+in_place      = out_option+1    ; PLACE_SIZE: where the source is
+in_name_len   = in_place+PLACE_SIZE
+in_name       = in_name_len+1   ; NAME_SIZE: its name
+out_place     = in_name+NAME_SIZE ; PLACE_SIZE: where the target goes
+out_name_len  = out_place+PLACE_SIZE
+out_name      = out_name_len+1  ; NAME_SIZE: its name
+out_exists    = out_name+NAME_SIZE ; the target is there already
+in_end        = out_exists+1    ; 2: where the data in the input buffer ends
+in_eof        = in_end+2        ; the source has no more data than the buffer's
+counting      = in_eof+1        ; the first of two passes: nothing is written
+run_left      = counting+1      ; bytes out_bytes still has to write
+run_index     = run_left+1      ; the next of them
+mod_format    = run_index+1     ; the module being loaded: its format,
+mod_kind      = mod_format+1    ; 0: reader, 1: writer
+mod_header    = mod_kind+1      ; MODULE_HEADER_LEN: the header it must have
+mod_device    = mod_header+MODULE_HEADER_LEN ; where the modules are: the drive,
+mod_prefix_len= mod_device+1    ; the prefix's length
+mod_prefix    = mod_prefix_len+1 ; PREFIX_MAX: and the prefix
+mod_block     = mod_prefix+PREFIX_MAX ; MODULE_PLACE_LEN: the place as it is kept
+; the state the core keeps for the readers, cleared before each pass
+pass_state    = mod_block+MODULE_PLACE_LEN
+line_open     = pass_state      ; the line being made has text, no RETURN yet
+in_column     = line_open+1     ; characters on the line being made
+last_cr       = in_column+1     ; text_in: the last input byte was a CR or LF
+                                ; that ended a line (LAST_...), else 0
+in_rvs        = last_cr+1       ; reversed text is being read (reverse_ends)
+pass_state_end= in_rvs+1
+option_side   = pass_state_end  ; ask_format: 0 for the source, 1 for the target
+menu_top      = option_side+1   ; the menu's first row on the screen
+menu_open     = menu_top+1      ; 1: a system is open (its formats shown)
+menu_system   = menu_open+1     ; which
+menu_count    = menu_system+1   ; the lines of the list being chosen from
+menu_bar      = menu_count+1    ; the line the bar is on
+menu_format   = menu_bar+1      ; the format chosen (in variant_format)
+menu_row      = menu_format+1   ; the row being drawn
+menu_column   = menu_row+1      ; and its column
+menu_reverse  = menu_column+1   ; SCREEN_REVERSE for the bar's line, or 0
+menu_shown    = menu_reverse+1  ; the system being drawn
+menu_line     = menu_shown+1    ; a line of the list
+menu_y        = menu_line+1     ; (put_char keeps Y here)
+menu_work     = menu_y+1        ; 2 work bytes (local names)
+program_vars_end = menu_work+2

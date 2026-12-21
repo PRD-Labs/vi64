@@ -414,6 +414,77 @@ DICT shows a letter of up to 4,096 words. SPELL checks against a letter of any s
 
 With an REU, both programs keep the letters they read in it, so the next run reads them from there: a 512 KB REU holds about 50,000 words. A letter whose file changed size since then is read from the disk again. vi64 uses the whole REU for itself, so after vi64 has run the dictionary is read from the disk again. Without an REU, SPELL reads each letter's file it needs once per round.
 
+# Conv
+
+CONV converts a text file to another format. Each file's format is chosen from a menu: a tree of systems, PETSCII first and the others in alphabetical order. # marks a format and ! a system with more than one, which opens below it with its formats marked ##:
+
+> # petscii (cbm ascii)
+> ! Acorn
+> ## bbc micro (beeb)
+> ## risc os (arthur)
+> ! Apple
+> ## apple ii dos 3.3
+> ## apple ii prodos (prodos 8)
+> ## macintosh (mac)
+> # atari (atascii)
+> ! Commodore
+> ## speedscript
+> ## geowrite
+> ## c64 screen (commodore 64)
+> ## vic-20 screen (vc-20, vic-1001)
+> ## 80 column screen (pet, c128 vdc)
+> # cp/m
+> # dec (digital)
+> ! IBM
+> ## pc (ms-dos, pc-dos)
+> ## ebcdic lines (cp037)
+> ## ebcdic cards (punched cards)
+> ! Sinclair
+> ## zx81 (timex sinclair 1000)
+> ## zx80
+> ## spectrum (zx spectrum)
+> ## tasword (tasword two)
+> ! Teletype
+> ## ita2 (baudot-murray)
+> ## us tty
+> # unix
+
+CRSR DOWN and UP move the bar, a letter moves it to the next line that starts with it, and RETURN or CRSR RIGHT chooses a format or opens a system. CRSR LEFT or back-arrow closes the open system; with none open, it goes back to the file's question, as RUN/STOP does. The chosen format's path stays on the screen:
+
+> LOAD"CONV",8
+> RUN
+> from file: letter.txt
+> ! IBM
+> ## pc (ms-dos, pc-dos)
+> to file: letter
+> # petscii (cbm ascii)
+
+The system also settles what a format would ask: ASCII is written with CR LF for an IBM PC or DEC, LF for Unix or RISC OS, CR for a Macintosh or the BBC Micro.
+
+Names work as in the other programs: #9 name, 3:name, //dir/:name, and disk commands at both prompts. A file to make without a drive or place goes next to the file it comes from. After each file CONV asks for the next; an empty line or back-arrow at from file: returns to BASIC, and back-arrow at the other questions goes back one.
+
+CONV writes to conv.tmp and renames it at the end, so RUN/STOP or an error leaves the old file as it was. It asks before replacing a file, and checks vi64's caches as SLICE does.
+
+CONV loads a small file for each format it converts from and to, such as conv.r.ascii to read ASCII and conv.w.ascii to write it. Keep these files with CONV. If it cannot find one, for example after @cd to your files, it asks:
+
+> conv's modules are on:
+
+Answer with a drive and/or a place, such as #9 or //tools/:, and CONV keeps the answer until the C64 is switched off.
+
+- ASCII: CR, LF, CR LF or LF CR (as the BBC spools text) ends a line, whichever system you name. TAB goes to the next column that is a multiple of 8. Bytes from 128 up, as in UTF-8, give one ? for each character.
+- Acorn: the BBC Micro's pound sign is $60, where ASCII has the grave accent, and RISC OS's is Latin-1's $A3; CONV reads and writes it there. A backslash becomes the pound sign, as in all ASCII.
+- Letters keep their case. The pound sign, up-arrow and back-arrow stand for backslash, caret and underline. The ASCII characters the C64 has no key for, such as braces and the vertical bar, get graphics that stand in for them, so ASCII text comes back unchanged. Other graphics become ?, and colour and cursor codes are dropped.
+- Baudot (Teletype): one 5-bit code to a byte, with LTRS and FIGS shifts, as ITA2 or US TTY, which differ in a few figures, such as $ and the bell. A line feed ends a line, and lines are written with CR LF. Baudot has only capitals; what it lacks becomes ?.
+- EBCDIC (IBM): lines or 80-byte cards. Lines end with NL. A card is read as a line without its blanks at the end, and each line is written padded to 80 characters.
+- SpeedScript: format commands, reversed in SpeedScript, are read as reversed text and written back the same way. SpeedScript holds at most 44,543 characters: CONV stops and says so if the text is longer.
+- CP/M: read up to the first CTRL+Z, with bit 7 cleared (WordStar sets it). Written with CR LF and ended with CTRL+Z, padded to whole 128-byte records.
+- ATASCII: EOL ends a line and $7F is a TAB. Inverse video is read as reversed text and written back as inverse video. Atari's graphics become ?, and its screen controls are dropped.
+- Apple II: read with bit 7 cleared, so DOS 3.3 and ProDOS files both work. Written, DOS 3.3's has bit 7 set and ProDOS's clear. Lines end with CR. The Macintosh's is ASCII with CR.
+- Screen dump (Commodore): a screen's memory saved to a file, its screen codes and maybe its colour memory: the C64's, the VIC-20's or one of 80 columns (the PET, or the C128's VDC with its attributes). A dump is read with or without a load address. Rows lose their blanks at the end, reversed characters are read as reversed text, and colours as colour codes. When writing, CONV also asks whether colour memory goes too. The text is printed on an empty screen as the C64 prints it, with the cursor keys, HOME and CLR, and the file is a PRG file at the screen's address. Text that runs past the bottom of the screen is too long: CONV stops and says so.
+- Sinclair: the ZX81, ZX80, Spectrum and Tasword. The ZX81 and ZX80 have their own characters, capitals only; inverse video is read as reversed text, and the block graphics as PETSCII's. Spectrum text is ASCII with the pound sign; INK becomes a colour code and INVERSE reversed text, both ways. Keywords such as PRINT, stored as one code, are read as their letters. A Tasword Two file has lines of 64 characters without RETURNs; written, longer lines are cut at a blank, and at most 320 lines fit.
+- geoWrite: CONV reads a document straight from a GEOS disk, a CMD partition or a disk image on an SD2IEC, with the drive's U1 command. It only reads blocks, never writes them. It reads CVT files too. Only the text is kept: fonts, styles, rulers and pictures go.
+- geoWrite is written as a CVT file: Convert 2.5 turns it into the document under GEOS. The document has the system font and the regular page width; geoWrite lays out its pages when it opens it. It can have at most 61 pages, which CONV checks before it writes anything. Its name is the file's name without .cvt.
+
 # Quick reference
 
 > MOVE  h j k l w b e 0 $ gg G H M L
@@ -427,9 +498,10 @@ With an REU, both programs keep the letters they read in it, so the next run rea
 > DISK  :@cmd, or @cmd at file:
 > PARTS SLICE and SPLICE programs
 > WORDS SPELL and DICT programs
+> CONV  CONV program: other formats
 > KEYS  back-arrow = escape
 >       CTRL+V = store any key
 
 # License
 
-vi64, SLICE, SPLICE, SPELL and DICT: copyright (C) 2026 the vi64 authors. They are free software: you can redistribute them and change them under the terms of the GNU General Public License, version 3 or (at your option) any later version. They come with NO WARRANTY. The full license is in the file COPYING that comes with the source.
+vi64, SLICE, SPLICE, SPELL, DICT and CONV: copyright (C) 2026 the vi64 authors. They are free software: you can redistribute them and change them under the terms of the GNU General Public License, version 3 or (at your option) any later version. They come with NO WARRANTY. The full license is in the file COPYING that comes with the source.

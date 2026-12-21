@@ -29,6 +29,7 @@
 ; uses these KERNAL_ names, so a ROM call is always recognisable.
 KERNAL_SETLFS  = $ffba          ; set logical file, device, secondary address
 KERNAL_SETNAM  = $ffbd          ; set the name for the next OPEN
+KERNAL_LOAD    = $ffd5          ; load a file into memory
 KERNAL_OPEN    = $ffc0          ; open a logical file
 KERNAL_CLOSE   = $ffc3          ; close a logical file
 KERNAL_CHKIN   = $ffc6          ; take input from a logical file
@@ -95,6 +96,9 @@ MEMORY_NO_ROMS  = %00110101     ; I/O only; RAM under BASIC and the KERNAL
 ; DICT_PLACE). It stays there until the C64 is switched off, so SPELL
 ; and DICT know it whatever drive or path the file to check is on.
 DICT_PLACE      = $ff00
+; CONV keeps the place of its modules (conv.r.NAME, conv.w.NAME) next to
+; it, in the same way.
+MODULE_PLACE    = $ff20
 
 ;---------------------------------------------------------------- the REU
 REU_REGISTERS   = $df00         ; an REU's registers:

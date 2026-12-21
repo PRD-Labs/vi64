@@ -84,6 +84,7 @@ class Drive:
         self.diskid = b'64 2A'
         self.dirs = {}             # folders (SD2IEC/CMD style): path -> files
         self.cwd = b''             # the current folder (b'': the root)
+        self.sectors = {}          # (track, sector) -> 256 bytes, for U1 block reads
 
     # folders: "//dict/:name" names a file in folder DICT from the root,
     # "/sub/:name" one in a folder of the current folder, and a name
@@ -250,6 +251,13 @@ class Drive:
             self.ch[sa] = c
             self.ok()
             return
+        if raw[:1] == b'#':
+            # a buffer channel, for block reads (U1)
+            c = Channel('BUF', raw)
+            c.buf = bytearray(256)
+            self.ch[sa] = c
+            self.ok()
+            return
         replace, drivepart, name, ftype, mode, reclen = self.parse_name(raw)
         files = self.space(drivepart)
         if files is None:
@@ -379,6 +387,22 @@ class Drive:
             self.busy = self.reset_attempts
             self.set_err(73, b'cbm dos v2.6 1541 sim')
             return
+        if op == 0x55 and len(cmd) > 1 and cmd[1] in (0x31, 0x41, 0xc1):
+            # U1 (UA): read a block into a buffer channel: "U1:ch drive track sector"
+            args = cmd[2:].rstrip(b'\r').replace(b':', b' ').replace(b',', b' ').split()
+            try:
+                ch, dr, t, sec = (int(a) for a in args)
+            except ValueError:
+                self.set_err(30, b'syntax error'); return
+            self.log.append(('u1', ch, dr, t, sec))
+            c = self.ch.get(ch)
+            if c is None or c.kind != 'BUF':
+                self.set_err(70, b'no channel'); return
+            if (t, sec) not in self.sectors:
+                self.set_err(66, b'illegal track or sector', t, sec); return
+            c.buf = bytearray(self.sectors[(t, sec)])
+            c.pos = 0
+            self.ok(); return
         if len(cmd) >= 2 and op in (0x43, 0xc3, 0x4d, 0xcd) and cmd[1] in (0x44, 0xc4):  # CD, MD
             self.folder_command('CD' if op in (0x43, 0xc3) else 'MD', cmd[2:])
             return
@@ -471,6 +495,10 @@ class Drive:
                 return 0x0d, True, True
             b = d[c.pos]; c.pos += 1
             return b, c.pos >= len(d), False
+        if c.kind == 'BUF':
+            b = c.buf[c.pos]
+            c.pos = (c.pos + 1) & 0xff
+            return b, c.pos == 0, False
         if c.kind == 'REL':
             f = c.f
             if c.rec > len(f.records):
@@ -496,6 +524,41 @@ class Drive:
     # helpers for tests
     def put_seq(self, name, data, path=None):
         (self.files if path is None else self.dirs.setdefault(path, {}))[name] = DFile('SEQ', data)
+
+    def put_vlir(self, name, records, path=None, info=None, track=3, sector=0, end=None):
+        """a GEOS VLIR file: records is a list of bytes (None: an empty
+        record, $00,$ff); after them the index holds end (default: $00,$00)
+        for the rest. The records' blocks go to the sectors from (track,
+        sector) on, 21 to a track, so a block read finds them. Reading the
+        file gives its index block, as on a real drive. Returns the index."""
+        pos = [track, sector]
+        def alloc():
+            ts = tuple(pos)
+            pos[1] += 1
+            if pos[1] == 21:
+                pos[0] += 1; pos[1] = 0
+            return ts
+        index = bytearray([0, 0xff])
+        info_ts = alloc()
+        self.sectors[info_ts] = bytearray([0, 0xff]) + bytearray(info or bytes(254))
+        for r in records:
+            if r is None:
+                index += bytes([0, 0xff]); continue
+            chunks = [r[i:i + 254] for i in range(0, len(r), 254)] or [b'']
+            tss = [alloc() for _ in chunks]
+            index += bytes(tss[0])
+            for k, ch in enumerate(chunks):
+                if k + 1 < len(chunks):
+                    link = bytes(tss[k + 1])
+                else:
+                    link = bytes([0, len(ch) + 1])
+                self.sectors[tss[k]] = bytearray(link + ch + bytes(254 - len(ch)))
+        while len(index) < 256:
+            index += bytes(end or [0, 0])
+        index_ts = alloc()
+        self.sectors[index_ts] = index
+        (self.files if path is None else self.dirs.setdefault(path, {}))[name] = DFile('USR', bytes(index[2:]))
+        return bytes(index[2:])
 
     def get(self, name, path=None):
         f = (self.files if path is None else self.dirs.get(path, {})).get(name)
@@ -856,6 +919,38 @@ class C64:
             self.lfs[lfn] = (dev, sa)
         self.c = 0
 
+    def k_load(self):
+        """LOAD a PRG file: to its own address (secondary address 1) or to
+        X/Y (0). Returns the end in X/Y, or carry set and A = 4 (not found)
+        or 5 (no such device)."""
+        lfn, dev, sa = self.setlfs
+        d = self.drv(dev) if dev >= 4 else None
+        if d is None:
+            self.mem[0x90] = 0x80
+            self.a = 5; self.c = 1; return
+        d.log.append(('load', bytes(self.setnam)))
+        replace, drivepart, name, ftype, mode, reclen = d.parse_name(bytes(self.setnam))
+        files = d.space(drivepart)
+        f = files.get(name) if files is not None else None
+        if files is None:
+            d.set_err(39, b'path not found')
+        elif f is None:
+            d.set_err(62, b'file not found')
+        elif f.type != 'PRG':
+            d.set_err(64, b'file type mismatch')
+        if f is None or f.type != 'PRG' or len(f.data) < 2:
+            self.mem[0x90] = 0x02
+            self.a = 4; self.c = 1; return
+        data = f.data
+        addr = (self.x | self.y << 8) if sa == 0 else data[0] | data[1] << 8
+        for i, b in enumerate(data[2:]):
+            self.mem[(addr + i) & 0xffff] = b
+        end = addr + len(data) - 2
+        self.x, self.y = end & 0xff, (end >> 8) & 0xff
+        self.mem[0x90] = 0x40
+        d.ok()
+        self.c = 0
+
     def k_close(self):
         lfn = self.a
         f = self.lfs.pop(lfn, None)
@@ -949,8 +1044,18 @@ class C64:
         else:
             self.z = 0; self.a = 0xff
 
+    def scroll_up(self):
+        """the screen (and colour memory) up a row; the cursor with it"""
+        self.mem[0x400:0x400 + 960] = self.mem[0x428:0x428 + 960]
+        self.mem[0x400 + 960:0x400 + 1000] = b' ' * 40
+        self.mem[0xd800:0xd800 + 960] = self.mem[0xd828:0xd828 + 960]
+        self.mem[0xd800 + 960:0xd800 + 1000] = bytes([self.mem[0x286]]) * 40
+        self.scr_cursor -= 40
+
     def k_plot(self):
         if self.c:
+            if self.scr_cursor >= 1000:
+                self.scroll_up()
             self.x = self.scr_cursor // 40; self.y = self.scr_cursor % 40
         else:
             self.scr_cursor = self.x * 40 + self.y
@@ -967,6 +1072,8 @@ class C64:
             self.lowercase = False
         elif ch == 0x0d:
             self.scr_cursor = (self.scr_cursor // 40 + 1) * 40
+            if self.scr_cursor >= 1000:
+                self.scroll_up()        # RETURN on the last row scrolls at once
         elif ch == 0x14:
             if self.scr_cursor > 0:
                 self.scr_cursor -= 1
@@ -976,9 +1083,7 @@ class C64:
         else:
             from_p = P2S[ch]
             if self.scr_cursor >= 1000:
-                self.mem[0x400:0x400 + 960] = self.mem[0x428:0x428 + 960]
-                self.mem[0x400 + 960:0x400 + 1000] = b' ' * 40
-                self.scr_cursor -= 40
+                self.scroll_up()
             self.mem[0x400 + self.scr_cursor] = from_p
             self.scr_cursor += 1
 
@@ -1012,7 +1117,7 @@ class C64:
 KTAB = {0xffba: 'k_setlfs', 0xffbd: 'k_setnam', 0xffc0: 'k_open', 0xffc3: 'k_close',
         0xffc6: 'k_chkin', 0xffc9: 'k_chkout', 0xffcc: 'k_clrchn', 0xffcf: 'k_chrin',
         0xffd2: 'k_chrout', 0xffe4: 'k_getin', 0xffb7: 'k_readst', 0xffe1: 'k_stop',
-        0xfff0: 'k_plot'}
+        0xfff0: 'k_plot', 0xffd5: 'k_load'}
 TRAPS.update(KTAB)
 ROM_BYTE = 0xaa          # what code sees when it reads $E000+ with the KERNAL in
 # registers the real KERNAL routines may change (besides their results)

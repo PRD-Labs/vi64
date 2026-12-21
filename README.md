@@ -11,11 +11,11 @@ come back. The SEQ file is only written when you give `:w`.
 | File | What it is |
 |---|---|
 | `COPYING` | The GNU General Public License, version 3. |
-| `release/vi64.d64` | Disk image with `VI64` (PRG), `VI64HELP` (a SEQ quick reference you can open in the editor), and the companion tools `SLICE`, `SPLICE`, `SPELL`, `DICT` and `CONV` with its modules (`CONV.R.ASCII` … `CONV.W.SPECTRUM`). |
+| `release/vi64.d64` | Disk image with `VI64` (PRG), `VI64HELP` (a SEQ quick reference you can open in the editor), and the companion tools `SLICE`, `SPLICE`, `SPELL`, `DICT` and `CONV` with its modules (`CONV.R.ASCII` … `CONV.W.IFF`). |
 | `release/vi64.prg` | The program on its own (load address $0801). |
 | `release/slice.prg`, `release/splice.prg` | The companion tools on their own; see "Slice and splice". |
 | `release/spell.prg`, `release/dict.prg` | The spelling checker and the dictionary editor on their own; see "Spell and dict". |
-| `release/conv.prg`, `release/conv-modules/` | The format converter on its own, and its 22 modules (copy them next to it); see "Conv". |
+| `release/conv.prg`, `release/conv-modules/` | The format converter on its own, and its 24 modules (copy them next to it); see "Conv". |
 | `src/` | The source in seven parts, ACME syntax. `./build.sh` joins them into `out/vi64.asm`, one file that `acme` can assemble, and builds `out/vi64.prg` and `out/vi64.d64`. `src/tools/` holds the companion tools (`out/slice.asm`, `out/splice.asm`, `out/spell.asm`, `out/dict.asm`, `out/conv.asm` after the build), and `src/tools/conv/` CONV's modules. |
 | `tools/`, `tests/` | The assembler, the C64/CBM-DOS/REU simulator and the test suites used to check the editor; see `DEV-README.txt`. |
 | `doc/vi64help.txt` | Source of the `VI64HELP` file on the disk. |
@@ -593,8 +593,10 @@ memory from $0801 to $CFFF, with the BASIC ROM switched out while they run.
 **CONV** converts a text file from one format to another. Each file's
 format is chosen from a menu: a tree of systems, PETSCII first and the
 others by maker or system in alphabetical order. `#` marks a format and
-`!` a system with more than one, which opens below it (`##`). The system
-settles what a format would otherwise ask, such as the line ends to write.
+`!` a system with more than one, which opens below it (`##`). A system
+can hold another: the Amiga is inside Commodore (`!!`, its formats `###`).
+The system settles what a format would otherwise ask, such as the line ends
+to write.
 
 | Menu | Its formats | Read from | Written as |
 |---|---|---|---|
@@ -603,6 +605,7 @@ settles what a format would otherwise ask, such as the line ends to write.
 | `! Apple` | `apple ii dos 3.3`, `apple ii prodos (prodos 8)`, `macintosh (mac)` | ASCII with bit 7 set or clear (the Mac: ASCII) | SEQ: CR, bit 7 set (DOS 3.3) or clear |
 | `# atari (atascii)` | the 8-bit's | EOL ($9B) ends a line | SEQ, with EOL |
 | `! Commodore` | `speedscript`, `geowrite`, `c64 screen (commodore 64)`, `vic-20 screen (vc-20, vic-1001)`, `80 column screen (pet, c128 vdc)` | SpeedScript's PRG files; a geoWrite document on a GEOS disk, or a CVT file; screen codes, with colour memory if it is there | a PRG file of at most 44,543 characters; a CVT file for Convert 2.5; a PRG file at the screen's address, colour memory if you ask |
+| `!! Amiga` (in Commodore) | `plain text (latin-1)`, `iff ftxt (formatted text)` | ASCII with Latin-1's $A3 as the pound sign; the text of an IFF FTXT file's CHRS chunks | SEQ: LF, Latin-1's pound sign; an IFF FTXT file with one CHRS chunk |
 | `# cp/m` | | ASCII up to the first ^Z | SEQ: CR LF, ^Z, padded to 128-byte records |
 | `# dec (digital)` | | ASCII | SEQ: CR LF |
 | `! IBM` | `pc (ms-dos, pc-dos)`, `ebcdic lines (cp037)`, `ebcdic cards (punched cards)` | ASCII; EBCDIC (code page 037) | SEQ: CR LF; NL; 80-byte cards |
@@ -677,14 +680,29 @@ made letter
   CR LF CR LF is two line ends, and so is LF CR LF CR), TAB goes to the
   next column that is a multiple of 8, and bytes from $80 up (UTF-8,
   Latin-1) give one `?` per character. The system decides how it is
-  written: CR LF for an IBM PC and DEC, LF for Unix and RISC OS, CR for a
-  Macintosh and the BBC Micro.
+  written: CR LF for an IBM PC and DEC, LF for Unix, RISC OS and the
+  Amiga, CR for a Macintosh and the BBC Micro.
 * **Acorn.** The BBC Micro has no grave accent: its $60 is the pound sign,
   so a BBC file's $60 is read as £ and PETSCII's £ is written there (the
   stand-in for `` ` `` is written as `?`). RISC OS is Latin-1: $A3 is the
   pound sign, $A0 a blank, the other characters from $80 up `?`. Both have
   the backslash too, which becomes £ like every ASCII backslash, so a
   backslash comes back as £.
+* **Amiga** (in Commodore). Its plain text is ASCII with LF and Latin-1
+  for the rest, as RISC OS's: $A3 is the pound sign, $A0 a blank, the
+  other characters from $80 up `?`. An IFF FTXT file (formatted text,
+  as the Amiga's clipboard and some of its programs pass text on) is a
+  `FORM` of type `FTXT` holding chunks: its text is in the `CHRS` chunks, read
+  one after another, and the others (`FONS` for the fonts, pictures, any
+  other) are skipped. In the text, LF ends a line; the ANSI sequences that
+  set its style (ESC or CSI, $9B, with their numbers: `CSI 1m` for bold)
+  are dropped, and so are the strings DCS, OSC, PM and APC start (to ST),
+  the other controls, and CR; SS2 or SS3 and the character after them
+  give `?`, and the rest is Latin-1, as above. CONV writes a `FORM` with
+  one `CHRS` chunk and LF line ends, padded to an even length as IFF asks
+  (it counts the text in a first pass, to put the length in front of it).
+  A file that does not start with `FORM` and `FTXT` is not read: CONV says
+  so and makes nothing.
 * **Baudot** (Teletype) is ITA2 or US TTY. They differ on four figures:
   ITA2 has `'` on S and `+` on Z (WRU on D and the bell on J are dropped);
   US TTY has `$` on D, `'` on J and `"` on Z (the bell on S is dropped). Both
@@ -785,7 +803,8 @@ made letter
   small files: `conv.r.NAME` reads it and `conv.w.NAME` writes it
   (`ascii`, `baudot`, `ebcdic`, `speedscr`, `geowrite`, `cpm`, `atascii`,
   `apple`, `screen`, `zx81` for the ZX81 and ZX80, `spectrum` for the
-  Spectrum and Tasword). CONV loads only the two a conversion needs, into their own
+  Spectrum and Tasword, `iff` for IFF FTXT; the Amiga's plain text is
+  `ascii`'s). CONV loads only the two a conversion needs, into their own
   areas, and keeps them there while the next conversion uses the same
   formats. Keep them with CONV: it looks on the drive it was loaded from,
   in the folder that was current when it started. When a module is not
@@ -940,17 +959,18 @@ stash and fetch DMA, autoload, bank aliasing on small units).
   the same rules worked out in Python (checked over 400 more typos, eight
   random dictionaries, while writing it). Disk commands: `@cd` to the file
   to check, and `@md` making the dictionary's folder.
-* 30 tests for CONV compare what it writes, byte for byte, with the same
+* 31 tests for CONV compare what it writes, byte for byte, with the same
   conversions written in Python (`tools/convref.py`, which also makes
   CONV's character tables): every format to every other with each answer
-  to the systems' questions (546 conversions), each reader's odd cases
+  to the systems' questions (594 conversions), each reader's odd cases
   (mixed line ends with LF CR, TAB, UTF-8, the BBC's and RISC OS's pound
   signs, Baudot shifts and both variants, EBCDIC
   cards, SpeedScript format commands, CP/M's ^Z and record padding at
   every length around 128, ATASCII inverse video and controls, both Apple
   II kinds, screen dumps of every size with and without load addresses,
   VDC attributes, ZX81 and ZX80 keywords and graphics, Spectrum controls
-  and their numbers), screen dumps printed with wraps, cursor keys, HOME
+  and their numbers, IFF FTXT's chunks, pad bytes and style sequences),
+  screen dumps printed with wraps, cursor keys, HOME
   and CLR, Tasword lines cut at blanks, the limits of SpeedScript, a
   screen and Tasword, files larger than the
   buffers, and CVT files taken apart by a separate checker. Real geoWrite
@@ -958,7 +978,7 @@ stash and fetch DMA, autoload, bank aliasing on small units).
   gained buffer channels and `U1`) and read in a partition, a folder and
   on a second drive; a looping chain and an unreadable block stop it
   cleanly. Also each system's line ends and pound sign, the menu (the bar,
-  letters, opening and closing systems, going back), replacing, vi64
+  letters, opening and closing systems, the Amiga three deep, going back), replacing, vi64
   caches, the prompts and RUN/STOP, and the
   modules: only the ones a conversion needs are loaded (the simulator
   gained the KERNAL's LOAD), they stay while they are used, a missing one

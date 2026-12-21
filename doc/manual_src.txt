@@ -416,7 +416,7 @@ With an REU, both programs keep the letters they read in it, so the next run rea
 
 # Conv
 
-CONV converts a text file to another format. Each file's format is chosen from a menu: a tree of systems, PETSCII first and the others in alphabetical order. # marks a format and ! a system with more than one, which opens below it with its formats marked ##:
+CONV converts a text file to another format. Each file's format is chosen from a menu: a tree of systems, PETSCII first and the others in alphabetical order. # marks a format and ! a system with more than one, which opens below it with its formats marked ##. The Amiga is a system inside Commodore, marked !!, with its formats marked ###:
 
 > # petscii (cbm ascii)
 > ! Acorn
@@ -433,6 +433,9 @@ CONV converts a text file to another format. Each file's format is chosen from a
 > ## c64 screen (commodore 64)
 > ## vic-20 screen (vc-20, vic-1001)
 > ## 80 column screen (pet, c128 vdc)
+> !! Amiga
+> ### plain text (latin-1)
+> ### iff ftxt (formatted text)
 > # cp/m
 > # dec (digital)
 > ! IBM
@@ -459,7 +462,7 @@ CRSR DOWN and UP move the bar, a letter moves it to the next line that starts wi
 > to file: letter
 > # petscii (cbm ascii)
 
-The system also settles what a format would ask: ASCII is written with CR LF for an IBM PC or DEC, LF for Unix or RISC OS, CR for a Macintosh or the BBC Micro.
+The system also settles what a format would ask: ASCII is written with CR LF for an IBM PC or DEC, LF for Unix, RISC OS or the Amiga, CR for a Macintosh or the BBC Micro.
 
 Names work as in the other programs: #9 name, 3:name, //dir/:name, and disk commands at both prompts. A file to make without a drive or place goes next to the file it comes from. After each file CONV asks for the next; an empty line or back-arrow at from file: returns to BASIC, and back-arrow at the other questions goes back one.
 
@@ -474,6 +477,7 @@ Answer with a drive and/or a place, such as #9 or //tools/:, and CONV keeps the 
 - ASCII: CR, LF, CR LF or LF CR (as the BBC spools text) ends a line, whichever system you name. TAB goes to the next column that is a multiple of 8. Bytes from 128 up, as in UTF-8, give one ? for each character.
 - Acorn: the BBC Micro's pound sign is $60, where ASCII has the grave accent, and RISC OS's is Latin-1's $A3; CONV reads and writes it there. A backslash becomes the pound sign, as in all ASCII.
 - Letters keep their case. The pound sign, up-arrow and back-arrow stand for backslash, caret and underline. The ASCII characters the C64 has no key for, such as braces and the vertical bar, get graphics that stand in for them, so ASCII text comes back unchanged. Other graphics become ?, and colour and cursor codes are dropped.
+- Amiga (in Commodore): plain text is ASCII with LF, and Latin-1's $A3 is the pound sign, as on RISC OS. An IFF FTXT file holds its text in CHRS chunks, which CONV reads one after another, skipping the other chunks, such as fonts. LF ends a line, and the codes that set bold, italics and the like are dropped. CONV writes an FTXT file with one CHRS chunk. A file that is not IFF FTXT is not read: CONV says so.
 - Baudot (Teletype): one 5-bit code to a byte, with LTRS and FIGS shifts, as ITA2 or US TTY, which differ in a few figures, such as $ and the bell. A line feed ends a line, and lines are written with CR LF. Baudot has only capitals; what it lacks becomes ?.
 - EBCDIC (IBM): lines or 80-byte cards. Lines end with NL. A card is read as a line without its blanks at the end, and each line is written padded to 80 characters.
 - SpeedScript: format commands, reversed in SpeedScript, are read as reversed text and written back the same way. SpeedScript holds at most 44,543 characters: CONV stops and says so if the text is longer.

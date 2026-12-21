@@ -88,7 +88,7 @@ done
 # PETSCII. A module is a section of src/tools/conv/NAME.asm ("common" and
 # "reader" or "writer", as marked by ";@@" lines; NAME_tables.asm the same),
 # assembled after the core's symbols into conv.r.NAME or conv.w.NAME.
-CONV_MODULES="ascii baudot ebcdic speedscr geowrite cpm atascii apple screen zx81 spectrum"
+CONV_MODULES="ascii baudot ebcdic speedscr geowrite cpm atascii apple screen zx81 spectrum iff"
 python3 tools/convref.py --check src/tools || exit 1
 cat src/tools/t_head.asm src/tools/conv.asm src/tools/conv_tables.asm src/tools/t_common.asm > out/conv.asm
 python3 tools/acmelite.py out/conv.asm out/conv.prg out/conv.sym > out/conv.log || { cat out/conv.log; exit 1; }

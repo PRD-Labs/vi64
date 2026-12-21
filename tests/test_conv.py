@@ -31,7 +31,7 @@ import convref
 
 OUT = os.path.join(os.path.dirname(__file__), '..', 'out')
 MODULES = ('ascii', 'baudot', 'ebcdic', 'speedscr', 'geowrite', 'cpm', 'atascii', 'apple',
-           'screen', 'zx81', 'spectrum')
+           'screen', 'zx81', 'spectrum', 'iff')
 
 
 def module_files():
@@ -62,25 +62,23 @@ OPTION_NAMES = {'a': {'1': {'eol': 'crlf'}, '2': {'eol': 'lf'}, '3': {'eol': 'cr
                 'd': {'1': 'c64', '2': 'vic20', '3': '80'},
                 'z': {'1': 'zx81', '2': 'zx80', '3': 'spectrum', '4': 'tasword'}}
 OPTION_KEY = {'b': 'baudot', 'e': 'ebcdic', 'i': 'apple', 'd': 'screen', 'z': 'zx'}
-FORMATS = 'pabesgctidz'
-# where each is in CONV's menu: the system's line (0 is PETSCII), then
-# the format's line when the system has more than one (ASCII: IBM PC,
-# Unix, Mac, BBC Micro, RISC OS)
+FORMATS = 'pabesgctidzf'
+# where each is in CONV's menu: the line in each list opened on the way
+# (the systems' first: 0 is PETSCII; ASCII: IBM PC, Unix, Mac, BBC Micro,
+# RISC OS)
 SYSTEMS = ['petscii', 'acorn', 'apple', 'atari', 'commodore', 'cp/m', 'dec', 'ibm', 'sinclair',
            'teletype', 'unix']
-MENU = {'p': (0, None), 's': (4, 0), 'g': (4, 1), 'c': (5, None), 't': (3, None),
-        'a': {'1': (7, 0), '2': (10, None), '3': (2, 2), '4': (1, 0), '5': (1, 1)},
+MENU = {'p': (0,), 's': (4, 0), 'g': (4, 1), 'c': (5,), 't': (3,), 'f': (4, 5, 1),
+        'a': {'1': (7, 0), '2': (10,), '3': (2, 2), '4': (1, 0), '5': (1, 1)},
         'b': {'1': (9, 0), '2': (9, 1)}, 'e': {'1': (7, 1), '2': (7, 2)},
         'i': {'1': (2, 0), '2': (2, 1)}, 'd': {'1': (4, 2), '2': (4, 3), '3': (4, 4)},
         'z': {'1': (8, 0), '2': (8, 1), '3': (8, 2), '4': (8, 3)}}
+AMIGA_TEXT = (4, 5, 0)                  # ASCII again: LF, Latin-1 (as RISC OS)
 
 
-def menu_keys(system, format=None):
-    """the cursor keys that choose a line of the menu, and RETURN"""
-    keys = '{down}' * system + '{ret}'
-    if format is not None:
-        keys += '{down}' * format + '{ret}'
-    return keys
+def menu_keys(*path):
+    """the cursor keys and RETURNs that choose a line in each list"""
+    return ''.join('{down}' * line + '{ret}' for line in path)
 
 
 DEFAULT_ANSWERS = {'a': '1', 'b': '1', 'e': '1', 'i': '1', 'd': '1y', 'z': '1'}
@@ -186,7 +184,7 @@ def t_every_pair():
                           tag + ': totals ' + mc.screen())
                     check(not d.ch, tag + ': files closed')
     print('  (every pair: %.0f s)' % (time.time() - started))
-    check(len(FORMATS) == 11, 'eleven formats')
+    check(len(FORMATS) == 12, 'twelve formats')
 
 
 def convref_file(data, fmt):
@@ -864,6 +862,68 @@ def t_tasword():
         check(mc.done, 'quit %d' % n)
 
 
+# ---------------------------------------------------------------- Amiga
+def iff(form, *chunks):
+    """an IFF FORM of the chunks (ID, data), each padded to even"""
+    body = b''.join(cid + len(data).to_bytes(4, 'big') + data + (b'\0' if len(data) & 1 else b'')
+                    for cid, data in chunks)
+    return b'FORM' + (4 + len(body)).to_bytes(4, 'big') + form + body
+
+
+def t_amiga():
+    """IFF FTXT read and written; plain text; the menu three deep"""
+    src = iff(b'FTXT', (b'FONS', b'\x01\x00\x00\x00topaz\x00'),
+              (b'CHRS', b'Plain \x9b1mbold\x9b0m text\nline 2 \x1b(Bend\n'),
+              (b'FORM', b'ILBMxxxxx'),
+              (b'CHRS', b'\x90dcs\x9c\x8e#\xa3\xa0\xe9\r\x01\tz\n'))
+    d = Drive()
+    d.put_seq(P('doc.iff'), src)
+    mc = Machine(d)
+    conv(mc, 'doc.iff', 'f', 'out', 'p')
+    want, _ = expect(src, 'f', 'p')
+    eq(d.get(P('out')), want, 'ftxt read')
+    eq(want, P('Plain bold text\nline 2 end\n?\\ ?z\n'), 'only the text')
+    check('! Commodore\n!! Amiga\n### iff ftxt (formatted text)' in mc.text(), mc.text())
+    mc = Machine(d)
+    conv(mc, 'out', 'p', 'again.iff', 'f')
+    want, _ = expect(d.get(P('out')), 'p', 'f')
+    got = d.get(P('again.iff'))
+    eq(got, want, 'ftxt written')
+    n = int.from_bytes(got[16:20], 'big')
+    eq((got[:4], got[8:16], int.from_bytes(got[4:8], 'big'), len(got)),
+       (b'FORM', b'FTXTCHRS', len(got) - 8, 20 + n + (n & 1)), 'its lengths')
+    # (CBM DOS keeps no empty SEQ file: the shortest is one byte)
+    for text in (P('odd'), P('even'), P('\n')):
+        d.put_seq(P('t'), text)
+        d.files.pop(P('t.iff'), None)
+        mc = Machine(d)
+        conv(mc, 't', 'p', 't.iff', 'f')
+        eq(d.get(P('t.iff')), expect(text, 'p', 'f')[0], 'padded: %r' % text)
+    # not IFF FTXT: said so, nothing made
+    for bad in (b'plain text\n', iff(b'ILBM', (b'BMHD', b'12345'))):
+        d.put_seq(P('bad'), bad)
+        mc = Machine(d)
+        conv(mc, 'bad', 'f', 'x', 'p', quit=False)
+        check('not an iff ftxt file.' in mc.text(), mc.text())
+        check(P('x') not in d.files and P('conv.tmp') not in d.files, 'nothing made')
+        if not mc.done:
+            mc.keys('{ret}')
+        check(mc.done, 'quit')
+    # the menu: Commodore opens, the Amiga inside it, closing one at a time
+    mc = Machine(d)
+    mc.run('conv', 'out{ret}{down}{down}{down}{down}{ret}{up}{ret}')
+    scr = plain_screen(mc)
+    check('! Commodore\n## speedscript\n## geowrite\n## c64 screen (commodore 64)\n'
+          '## vic-20 screen (vc-20, vic-1001)\n## 80 column screen (pet, c128 vdc)\n'
+          '!! Amiga\n### plain text (latin-1)\n### iff ftxt (formatted text)\n# cp/m' in scr, scr)
+    eq(bar_line(mc), '### plain text (latin-1)', 'the bar three deep')
+    mc.keys('{left}')
+    eq(bar_line(mc), '!! Amiga', 'the Amiga closes')
+    mc.keys('{left}')
+    eq(bar_line(mc), '! Commodore', 'then Commodore')
+    check('## ' not in plain_screen(mc), 'all closed')
+
+
 # ---------------------------------------------------------------- files and places
 def t_places_and_drives():
     d, d9 = Drive(8), Drive(9)
@@ -1004,6 +1064,7 @@ def t_systems():
                              ('riscos', answers('a', '5'), b'Fee \xa35\n`x\n'),
                              ('mac', answers('a', '3'), b'Fee \\5\r`x\r'),
                              ('dec', menu_keys(6), b'Fee \\5\r\n`x\r\n'),
+                             ('amiga', menu_keys(*AMIGA_TEXT), b'Fee \xa35\n`x\n'),
                              ('pc', answers('a', '1'), b'Fee \\5\r\n`x\r\n'),
                              ('unix', answers('a', '2'), b'Fee \\5\n`x\n')):
         mc = Machine(d)
@@ -1056,7 +1117,7 @@ def t_big_files():
     check(20000 < len(text) < convref.SS_MAX, 'between the buffers and SpeedScript: %d' % len(text))
     d = Drive()
     d.put_seq(P('big'), text)
-    for fmt, opt in (('a', '1'), ('b', '2'), ('e', '2'), ('s', ''), ('g', '')):
+    for fmt, opt in (('a', '1'), ('b', '2'), ('e', '2'), ('s', ''), ('g', ''), ('f', '')):
         name = 'big.' + fmt
         mc = Machine(d)
         conv(mc, 'big', 'p', name, fmt, dopt=opt)

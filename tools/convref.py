@@ -1320,12 +1320,92 @@ def write_zx(pet, opts):
     return write_spectrum(pet, opts)
 
 
+# ---------------------------------------------------------------- Amiga IFF FTXT
+# "FORM", its length, "FTXT", then chunks: an ID, a length (big-endian,
+# 32 bits), the data, a pad byte when the length is odd. The text is in
+# the CHRS chunks, one stream: 8-bit ISO/ANSI text (Latin-1), LF ending a
+# line (CR is not a line end); ESC, CSI and string sequences are skipped
+# (a "stripping" reader), SS2/SS3 and their character give "?". Other
+# chunks (FONS, nested FORMs) are skipped. Written: one CHRS chunk; the
+# lengths come first, so CONV takes two passes, the first to measure.
+FTXT_TEXT, FTXT_ESC, FTXT_CSI, FTXT_STRING, FTXT_SS = range(5)
+ESC, CSI, ST = 0x1b, 0x9b, 0x9c
+FTXT_STRINGS = (0x90, 0x9d, 0x9e, 0x9f)         # DCS, OSC, PM, APC: up to ST
+FTXT_SINGLE_SHIFTS = (0x8e, 0x8f)               # SS2, SS3
+LENGTH_MAX = 0xffffff                           # (CONV counts 24 bits)
+
+
+def be32(b):
+    return int.from_bytes(bytes(b), 'big')
+
+
+def read_ftxt(data, opts):
+    if data[:4] != b'FORM' or data[8:12] != b'FTXT':
+        raise ConvError('not an iff ftxt file')
+    text = bytearray()
+    pos = 12
+    while pos + 8 <= len(data):
+        cid, n = data[pos:pos + 4], data[pos + 4:pos + 8]
+        n = LENGTH_MAX if n[0] else be32(n)
+        pos += 8
+        if cid == b'CHRS':
+            text += data[pos:pos + n]
+        pos += n + (n & 1)
+    e = Emitter()
+    state = FTXT_TEXT
+    for b in text:
+        if state == FTXT_ESC:
+            if not 0x20 <= b <= 0x2f:
+                state = FTXT_TEXT               # the final byte
+        elif state == FTXT_CSI:
+            if not 0x20 <= b <= 0x3f:
+                state = FTXT_TEXT
+        elif state == FTXT_STRING:
+            if b == ST:
+                state = FTXT_TEXT
+        elif state == FTXT_SS:
+            e.emit(QUESTION)                    # a character of another set
+            state = FTXT_TEXT
+        elif b == LF:
+            e.emit(CR)
+        elif b == ESC:
+            state = FTXT_ESC
+        elif b == CSI:
+            state = FTXT_CSI
+        elif b in FTXT_STRINGS:
+            state = FTXT_STRING
+        elif b in FTXT_SINGLE_SHIFTS:
+            state = FTXT_SS
+        elif b < 0x20 or 0x7f <= b < 0xa0:
+            pass                                # other controls: not used
+        elif b >= 0xa0:
+            e.emit({LATIN1_POUND: ASCII_TO_PET[BACKSLASH], LATIN1_SPACE: 0x20}.get(b, QUESTION))
+        elif ASCII_TO_PET[b]:
+            e.emit(ASCII_TO_PET[b])
+    return bytes(e.out)
+
+
+def write_ftxt(pet, opts):
+    text = bytearray()
+    for p in pet:
+        if p == CR:
+            text.append(LF)
+            continue
+        a = PET_TO_ASCII[p]
+        if a:
+            text.append(LATIN1_POUND if a == BACKSLASH else a)
+    n = len(text)
+    pad = b'\0' if n & 1 else b''
+    return (b'FORM' + (12 + n + len(pad)).to_bytes(4, 'big') + b'FTXT'
+            + b'CHRS' + n.to_bytes(4, 'big') + bytes(text) + pad)
+
+
 READERS = {'p': read_petscii, 'a': read_ascii, 'b': read_baudot, 'e': read_ebcdic,
            's': read_speedscript, 'g': read_geowrite, 'c': read_cpm, 't': read_atascii,
-           'i': read_apple, 'd': read_screen, 'z': read_zx}
+           'i': read_apple, 'd': read_screen, 'z': read_zx, 'f': read_ftxt}
 WRITERS = {'p': write_petscii, 'a': write_ascii, 'b': write_baudot, 'e': write_ebcdic,
            's': write_speedscript, 'g': write_geowrite, 'c': write_cpm, 't': write_atascii,
-           'i': write_apple, 'd': write_screen, 'z': write_zx}
+           'i': write_apple, 'd': write_screen, 'z': write_zx, 'f': write_ftxt}
 
 
 def convert(data, src, dst, opts_in=None, opts_out=None):

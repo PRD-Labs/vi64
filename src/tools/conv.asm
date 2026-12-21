@@ -109,7 +109,8 @@ FORMAT_ATASCII  = 7             ; "t"
 FORMAT_APPLE    = 8             ; "i"
 FORMAT_SCREEN   = 9             ; "d"
 FORMAT_ZX81     = 10            ; "z", 1 or 2: the ZX81 or the ZX80
-FORMAT_SPECTRUM = 11            ; "z", 3 or 4: Spectrum text or Tasword
+FORMAT_SPECTRUM = 11            ; Spectrum text or Tasword
+FORMAT_FTXT     = 12            ; the Amiga's IFF FTXT
 
 ; a format's option (from the system and its answer)
 EOL_CRLF        = 0             ; ASCII written with CR LF,
@@ -138,7 +139,11 @@ SPECTRUM_TASWORD= 1             ; or a Tasword Two file
 
 ; the menu of formats
 SYSTEMS         = 11            ; in the menu
-MENU_ROWS       = 16            ; its most rows: the systems, Commodore's five
+MENU_ROWS       = 19            ; its most rows: the systems, Commodore's six,
+                                ; the Amiga's two
+MENU_DEPTHS     = 3             ; the systems, a system's list, the Amiga's
+MARK_FORMAT     = $23           ; "#": a format
+MARK_SYSTEM     = $21           ; "!": a system with more than one
 TEXT_COLOUR     = $0286         ; the colour the KERNAL prints in (COLOR)
 COLOUR_RAM      = $d800         ; colour memory
 COLOUR_PAGES    = (COLOUR_RAM-SCREEN)/256 ; from the screen to it
@@ -316,17 +321,19 @@ ask_conversion
 .to_source
         jmp .ask_source         ; (too far for a branch)
 
-; Ask for a format with a menu: the systems as a tree, "# name" a
+; Ask for a format with a menu: a tree of the systems, "# name" a
 ; format, "! Name" a system with more than one, which RETURN (or CRSR
-; RIGHT) opens below it ("## name"). CRSR UP and DOWN move the bar, a
-; letter moves it to the next line that starts with it, RETURN chooses;
-; CRSR LEFT or the back-arrow closes the open system or, with none open,
+; RIGHT) opens below it, its lines marked once more ("##", "!!", "###").
+; CRSR UP and DOWN move the bar in the list opened last, a letter moves
+; it to the next line there that starts with it, RETURN chooses; CRSR
+; LEFT or the back-arrow closes the list opened last or, with none open,
 ; goes back to the file's question, as RUN/STOP does. The menu takes
 ; MENU_ROWS rows below the cursor; when a format is chosen they hold its
-; path ("! IBM", then "## pc (ms-dos, pc-dos)") and the cursor goes on
-; below it. A screen dump to write then asks whether colour memory goes
-; too. X = 1 for the target (0 for the source). Returns A = the format
-; (FORMAT_...) and Y = its option, or carry set for no answer.
+; path ("! Commodore", "!! Amiga", "### iff ftxt (formatted text)") and
+; the cursor goes on below it. A screen dump to write then asks whether
+; colour memory goes too. X = 1 for the target (0 for the source).
+; Returns A = the format (FORMAT_...) and Y = its option, or carry set
+; for no answer.
 !zone ask_format
 ask_format
         stx option_side
@@ -346,8 +353,9 @@ ask_format
         sbc #MENU_ROWS
         sta menu_top            ; the menu's first row
         lda #0
-        sta menu_open           ; no system open
-        sta menu_bar            ; the bar on the first line
+        sta menu_depth          ; the systems' list only,
+        sta menu_first          ; from the first node
+        sta menu_bar            ; with the bar on its first line
         lda #SYSTEMS
         sta menu_count
         ; show the menu, then take a key
@@ -357,8 +365,9 @@ ask_format
         jsr KERNAL_GETIN        ; ROM: take a key from the keyboard buffer
         cmp #0
         beq .wait_key           ; none yet: keep waiting
+        ldx menu_depth          ; (the list opened last)
         cmp #KEY_CURSOR_DOWN
-        beq .down               ; the bar down
+        beq .bar_down           ; the bar down
         cmp #KEY_CURSOR_UP
         beq .bar_up             ; the bar up
         cmp #PET_RETURN
@@ -373,54 +382,43 @@ ask_format
         beq .cancel             ; no answer
         jsr menu_letter         ; a letter: the next line that starts with it
         jmp .show               ; (shown again)
-.down   ldx menu_bar
-        inx
-        cpx menu_count
+.bar_down
+        inc menu_bar,x
+        lda menu_bar,x
+        cmp menu_count,x
         bcc .moved              ; not past the last line
-        ldx #0                  ; from the last line to the first
+        lda #0                  ; from the last line to the first
+        sta menu_bar,x
         beq .moved              ; (always taken)
-.bar_up ldx menu_bar
+.bar_up lda menu_bar,x
         bne .above              ; not the first line
-        ldx menu_count          ; from the first line to the last
-.above  dex
-.moved  stx menu_bar
-        jmp .show               ; shown with the bar there
-.back   lda menu_open
-        beq .cancel             ; no system open: no answer
-        lda #0
-        sta menu_open           ; the system closes
-        lda menu_system
-        sta menu_bar            ; with the bar on it
-        lda #SYSTEMS
-        sta menu_count
+        lda menu_count,x        ; from the first line to the last
+.above  sec
+        sbc #1
+        sta menu_bar,x
+.moved  jmp .show               ; shown with the bar there
+.back   txa
+        beq .cancel             ; nothing open: no answer
+        dec menu_depth          ; the list closes, the bar on its line
         jmp .show               ; shown so
 .cancel jsr clear_menu          ; the menu goes
         sec                     ; report: no answer
         rts
-.choose lda menu_open
-        bne .format             ; one of an open system's formats
-        ldx menu_bar
-        lda system_count,x
-        cmp #2
-        bcc .only_format        ; a system with one format: that one
-        stx menu_system         ; one with more: it opens
-        sta menu_count
-        lda #1
-        sta menu_open
+.choose jsr bar_node            ; X = the node under the bar
+        lda node_count,x
+        beq .format             ; a format
+        inc menu_depth          ; a system: its list opens
+        ldy menu_depth
+        sta menu_count,y
+        lda node_value,x
+        sta menu_first,y
         lda #0
-        sta menu_bar            ; the bar on its first format
+        sta menu_bar,y          ; with the bar on its first line
         jmp .show               ; shown so
-.only_format
-        lda system_first,x
-        jmp .chosen             ; (and on)
-.format ldx menu_system
-        lda system_first,x
-        clc
-        adc menu_bar            ; its format's number
-.chosen sta menu_format
+.format stx menu_chosen
         jsr menu_path           ; the menu becomes the path to it
-        ldx menu_format
-        lda variant_format,x
+        ldx menu_chosen
+        lda node_value,x
         cmp #FORMAT_SCREEN
         bne .answered           ; not a screen dump
         lda option_side
@@ -429,8 +427,8 @@ ask_format
         ldy #>m_colours
         jsr print               ; "colour memory too (y/n)? "
         jsr ask_yes_no          ; with colour memory?
-        ldx menu_format
-        lda variant_option,x
+        ldx menu_chosen
+        lda node_option,x
         bcc .no_colours         ; no
         ora #SCREEN_COLOURS     ; yes
 .no_colours
@@ -439,145 +437,139 @@ ask_format
         clc                     ; report: answered
         rts
 .answered
-        ldx menu_format
-        ldy variant_option,x
-        lda variant_format,x
+        ldx menu_chosen
+        ldy node_option,x
+        lda node_value,x
         clc                     ; report: answered
         rts
 
+; X = the node under the bar in the list opened last.
+bar_node
+        ldy menu_depth
+        lda menu_first,y
+        clc
+        adc menu_bar,y
+        tax
+        rts
+
 ; A key that is not one of the menu's own: if it is a letter, the bar
-; goes to the next line of the list (round to the first) that starts
-; with it; with none, it stays.
+; goes to the next line of the list opened last (round to the first)
+; that starts with it; with none, it stays.
 !zone menu_letter
 menu_letter
 .key    = menu_work             ; the key (without SHIFT)
 .left   = menu_work+1           ; lines still to look at
         and #%01111111          ; SHIFT+letter counts as the letter
         sta .key
-        lda menu_count
+        ldy menu_depth
+        lda menu_count,y
         sta .left
-        ldx menu_bar
+        lda menu_bar,y
+        sta menu_line
         ; one line after another, from the one after the bar
 .next_line
-        inx
-        cpx menu_count
+        ldy menu_depth
+        inc menu_line
+        lda menu_line
+        cmp menu_count,y
         bcc .look               ; not past the last line
-        ldx #0                  ; then the first
-.look   stx menu_line
-        jsr line_text           ; its text
+        lda #0                  ; then the first
+        sta menu_line
+.look   clc
+        adc menu_first,y
+        tax
+        lda node_text_low,x     ; its text
+        sta menu_text_ptr
+        lda node_text_high,x
+        sta menu_text_ptr+1
         ldy #0
         lda (menu_text_ptr),y
         and #%01111111          ; capitals too
         cmp .key
         beq .found              ; it starts with the letter
-        ldx menu_line
         dec .left
         bne .next_line          ; more lines to look at
         rts                     ; none: the bar stays
-.found  lda menu_line
-        sta menu_bar
+.found  ldy menu_depth
+        lda menu_line
+        sta menu_bar,y
         rts
 
-; menu_text_ptr = the text of line X of the list being chosen from: the
-; systems, or the open system's formats.
-!zone line_text
-line_text
-        lda menu_open
-        beq .system             ; the systems
-        txa
-        ldx menu_system
-        clc
-        adc system_first,x      ; the format's number
-        tax
-        lda variant_text_low,x
-        sta menu_text_ptr
-        lda variant_text_high,x
-        sta menu_text_ptr+1
-        rts
-.system lda system_text_low,x
-        sta menu_text_ptr
-        lda system_text_high,x
-        sta menu_text_ptr+1
-        rts
-
-; Show the menu in its rows: the systems, the open one's formats below
-; it, and the bar on line menu_bar of the list being chosen from.
-!zone draw_menu
+; Show the menu in its rows: the systems, and inside them each list
+; opened, the bar in the list opened last.
 draw_menu
         jsr clear_menu          ; blank rows first
         lda #0
-        sta menu_shown
-        ; one system after another
-.next_system
-        ldx menu_shown
-        lda system_text_low,x
-        sta menu_text_ptr
-        lda system_text_high,x
-        sta menu_text_ptr+1
-        lda #0
-        ldy menu_open
-        bne .not_bar            ; the bar is on one of the open system's formats
-        cpx menu_bar
-        bne .not_bar            ; not on this system
-        lda #SCREEN_REVERSE     ; on it
-.not_bar
-        sta menu_reverse
-        lda #MARK_FORMAT        ; "# ": a format
-        ldy system_count,x
-        cpy #2
-        bcc .marked             ; it is one
-        lda #MARK_SYSTEM        ; "! ": a system with more
-.marked jsr draw_line           ; its line
-        lda menu_open
-        beq .formats_done       ; none open
-        lda menu_shown
-        cmp menu_system
-        bne .formats_done       ; not this one
-        lda #0
-        sta menu_line
-        ; its formats, one after another
-.next_format
-        ldx menu_line
-        jsr line_text           ; its text
-        lda #0
-        ldx menu_line
-        cpx menu_bar
-        bne .format_shown       ; not the bar's
-        lda #SCREEN_REVERSE     ; the bar's
-.format_shown
-        sta menu_reverse
-        lda #MARK_OPEN          ; "## "
-        jsr draw_line           ; its line
-        inc menu_line
-        lda menu_line
-        cmp menu_count
-        bne .next_format        ; more formats
-.formats_done
-        inc menu_shown
-        lda menu_shown
-        cmp #SYSTEMS
-        bne .next_system        ; more systems
-        rts
+        sta menu_drawn          ; the systems' list,
+        ; (draw_list follows)
 
-; Line menu_row of the menu: the marker at m_markers + A, then the text
-; at menu_text_ptr, both reversed (and the rest of the row: the bar) if
-; menu_reverse is SCREEN_REVERSE. Then menu_row is the next row.
-!zone draw_line
-draw_line
-.marker_at = menu_work          ; the marker's place in m_markers
-        sta .marker_at
+; Draw the list of depth menu_drawn and, below its line, each list
+; opened from it (draw_list calls itself for those).
+!zone draw_list
+draw_list
+        ldx menu_drawn
+        lda #0
+        sta menu_index,x
+        ; one line after another
+.next_line
+        ldx menu_drawn
+        lda menu_index,x
+        cmp menu_count,x
+        beq .done               ; all drawn
+        clc
+        adc menu_first,x
+        sta menu_node           ; its node
+        lda #0
+        sta menu_reverse
+        lda menu_index,x
+        cmp menu_bar,x
+        bne .draw               ; not the bar's line, nor an open one
+        cpx menu_depth
+        bne .draw               ; an open system (the bar is further in)
+        lda #SCREEN_REVERSE     ; the bar
+        sta menu_reverse
+.draw   jsr draw_node           ; the line
+        ldx menu_drawn
+        cpx menu_depth
+        bcs .next               ; the list opened last: nothing is open in it
+        lda menu_index,x
+        cmp menu_bar,x
+        bne .next               ; not the one open
+        inc menu_drawn
+        jsr draw_list           ; the list opened from it
+        dec menu_drawn
+.next   ldx menu_drawn
+        inc menu_index,x
+        jmp .next_line          ; the next line
+.done   rts
+
+; Line menu_row of the menu: node menu_node, its mark ("#" a format, "!"
+; a system) once for each depth to menu_drawn, a blank, its text; all
+; reversed (and the rest of the row: the bar) if menu_reverse is
+; SCREEN_REVERSE. Then menu_row is the next row.
+!zone draw_node
+draw_node
         lda menu_row
         jsr row_address         ; where the row is
         lda #0
         sta menu_column
-        ldx .marker_at
-        ; the marker, character by character
-.marker lda m_markers,x
-        beq .text               ; its end
-        jsr put_char            ; one character
-        inx
-        bne .marker             ; (always taken) the next
-.text   ldy #0
+        ldx menu_node
+        lda node_text_low,x
+        sta menu_text_ptr
+        lda node_text_high,x
+        sta menu_text_ptr+1
+        lda #MARK_FORMAT
+        ldy node_count,x
+        beq .marked             ; a format
+        lda #MARK_SYSTEM        ; a system
+.marked ldx menu_drawn
+        ; the mark, once for each depth
+.mark   jsr put_char            ; one
+        dex
+        bpl .mark               ; more
+        lda #PET_SPACE
+        jsr put_char            ; a blank
+        ldy #0
         ; the text, character by character
 .next_char
         lda (menu_text_ptr),y
@@ -683,36 +675,43 @@ row_address
         rts
 
 ; The menu's rows blank again, and the path to the format chosen printed
-; at the first: its system if that has more than one ("! IBM"), then the
-; format ("## pc (ms-dos, pc-dos)", or "# unix"). The cursor goes on
+; at the first, a line for each list opened: "! Commodore", "!! Amiga",
+; "### iff ftxt (formatted text)" (or just "# unix"). The cursor goes on
 ; below it.
 !zone menu_path
 menu_path
         jsr clear_menu          ; blank, the cursor at the first row
-        lda menu_open
-        beq .format             ; a system with one format
-        ldx #<m_tree_system
-        ldy #>m_tree_system
-        jsr print               ; "! "
-        ldx menu_system
-        lda system_text_low,x
-        ldy system_text_high,x
+        lda #0
+        sta menu_drawn
+        ; one list after another
+.next_list
+        ldx menu_drawn
+        lda menu_first,x
+        clc
+        adc menu_bar,x
+        tax                     ; its node on the path
+        lda #MARK_FORMAT
+        ldy node_count,x
+        beq .marked             ; a format
+        lda #MARK_SYSTEM        ; a system
+.marked ldy menu_drawn
+        ; the mark, once for each depth
+.mark   jsr KERNAL_CHROUT       ; ROM: one (X and Y are kept)
+        dey
+        bpl .mark               ; more
+        lda #PET_SPACE
+        jsr KERNAL_CHROUT       ; ROM: a blank
+        lda node_text_low,x
+        ldy node_text_high,x
         tax
-        jsr print               ; the system
-        jsr newline             ; ends its line
-        ldx #<m_tree_open
-        ldy #>m_tree_open
-        jsr print               ; "## "
-        jmp .text               ; then the format
-.format ldx #<m_tree_format
-        ldy #>m_tree_format
-        jsr print               ; "# "
-.text   ldx menu_format
-        lda variant_text_low,x
-        ldy variant_text_high,x
-        tax
-        jsr print               ; the format
-        jmp newline             ; ends its line (and return from there)
+        jsr print               ; the text
+        jsr newline             ; ends the line
+        lda menu_drawn
+        cmp menu_depth
+        beq .done               ; that was the format
+        inc menu_drawn
+        jmp .next_list          ; the next
+.done   rts
 
 ; Ask for the file to make: a name, with a drive and/or a place before it
 ; when it is not to go next to the source ("#9 name", "3:name",
@@ -898,8 +897,9 @@ target_exists
 ;---------------------------------------------------------------- converting
 ; Convert the source into conv.tmp next to the target, then put it in the
 ; target's place: the old target is deleted, with its clean vi64 cache,
-; and conv.tmp renamed. A geoWrite target takes two passes: the first
-; measures the pages, which the CVT file lists before them.
+; and conv.tmp renamed. A geoWrite or IFF FTXT target takes two passes:
+; the first measures the pages, which the CVT file lists before them, or
+; the text, whose length comes before it.
 !zone convert_file
 convert_file
         ldx #<m_converting
@@ -911,8 +911,12 @@ convert_file
         jsr open_temp           ; open it
         lda out_format
         cmp #FORMAT_GEOWRITE
+        beq .measure            ; geoWrite
+        cmp #FORMAT_FTXT
         bne .last_pass          ; one pass is enough
-        lda #1                  ; geoWrite: a first pass to measure the pages
+.measure
+        lda #1                  ; a first pass to measure the pages (geoWrite)
+                                ; or the text (IFF FTXT)
         sta counting
         jsr convert_pass        ; measure them
         lda #0
@@ -1744,11 +1748,11 @@ module_magic
 format_names_low
         !byte <s_none, <s_ascii, <s_baudot, <s_ebcdic, <s_speedscr
         !byte <s_geowrite, <s_cpm, <s_atascii, <s_apple, <s_screen
-        !byte <s_zx81, <s_spectrum
+        !byte <s_zx81, <s_spectrum, <s_iff
 format_names_high
         !byte >s_none, >s_ascii, >s_baudot, >s_ebcdic, >s_speedscr
         !byte >s_geowrite, >s_cpm, >s_atascii, >s_apple, >s_screen
-        !byte >s_zx81, >s_spectrum
+        !byte >s_zx81, >s_spectrum, >s_iff
 s_none      !byte 0
 s_ascii     !pet "ascii", 0
 s_baudot    !pet "baudot", 0
@@ -1761,6 +1765,7 @@ s_apple     !pet "apple", 0
 s_screen    !pet "screen", 0
 s_zx81      !pet "zx81", 0
 s_spectrum  !pet "spectrum", 0
+s_iff       !pet "iff", 0
 s_module    !pet "conv.", 0
 
 ;---------------------------------------------------------------- texts
@@ -1775,62 +1780,55 @@ m_title     !pet "conv: convert a text file.", PET_RETURN
 m_from      !pet "from file: ", 0
 m_colours   !pet "colour memory too (y/n)? ", 0
 m_to        !pet "to file: ", 0
-; The menu: the systems, PETSCII first, then by maker or system. Each
-; has its text (a system with one format: that format's), its first
-; format in variant_format and how many it has.
-system_text_low
+; The menu, a tree of nodes. The systems are nodes 0-10, PETSCII first,
+; then by maker or system; each system's list of formats follows as nodes
+; of their own. A node has its text, its count (0 for a format, else the
+; lines of its list), its value (a format, FORMAT_...; or the first node
+; of its list) and, for a format, its option.
+; 0 PETSCII, 1 Acorn, 2 Apple, 3 Atari, 4 Commodore, 5 CP/M, 6 DEC, 7 IBM,
+; 8 Sinclair, 9 Teletype, 10 Unix; Acorn's 11-12 (BBC Micro, RISC OS);
+; Apple's 13-15 (DOS 3.3, ProDOS, Mac); Commodore's 16-21 (SpeedScript,
+; geoWrite, three screens, Amiga); IBM's 22-24 (PC, EBCDIC lines, cards);
+; Sinclair's 25-28 (ZX81, ZX80, Spectrum, Tasword); Teletype's 29-30
+; (ITA2, US TTY); the Amiga's 31-32 (plain text, IFF FTXT).
+node_text_low
         !byte <t_petscii, <t_acorn, <t_apple, <t_atari, <t_commodore, <t_cpm
         !byte <t_dec, <t_ibm, <t_sinclair, <t_teletype, <t_unix
-system_text_high
+        !byte <t_bbc, <t_riscos, <t_dos33, <t_prodos, <t_mac
+        !byte <t_speedscript, <t_geowrite, <t_c64, <t_vic20, <t_80, <t_amiga
+        !byte <t_pc, <t_lines, <t_cards, <t_zx81, <t_zx80, <t_spectrum
+        !byte <t_tasword, <t_ita2, <t_ustty, <t_amiga_text, <t_ftxt
+node_text_high
         !byte >t_petscii, >t_acorn, >t_apple, >t_atari, >t_commodore, >t_cpm
         !byte >t_dec, >t_ibm, >t_sinclair, >t_teletype, >t_unix
-system_first
-        !byte 0, 1, 3, 6, 7, 12, 13, 14, 17, 21, 23
-system_count
-        !byte 1, 2, 3, 1, 5, 1, 1, 3, 4, 2, 1
-; the formats (FORMAT_...), their options and texts, system by system
-; (PETSCII; Acorn: BBC Micro, RISC OS; Apple: DOS 3.3, ProDOS, Mac;
-; Atari; Commodore: SpeedScript, geoWrite, three screens; CP/M; DEC; IBM:
-; PC, EBCDIC lines, cards; Sinclair: ZX81, ZX80, Spectrum, Tasword;
-; Teletype: ITA2, US TTY; Unix)
-variant_format
-        !byte FORMAT_PETSCII
-        !byte FORMAT_ASCII, FORMAT_ASCII
-        !byte FORMAT_APPLE, FORMAT_APPLE, FORMAT_ASCII
-        !byte FORMAT_ATASCII
-        !byte FORMAT_SPEEDSCRIPT, FORMAT_GEOWRITE
-        !byte FORMAT_SCREEN, FORMAT_SCREEN, FORMAT_SCREEN
-        !byte FORMAT_CPM
-        !byte FORMAT_ASCII
-        !byte FORMAT_ASCII, FORMAT_EBCDIC, FORMAT_EBCDIC
-        !byte FORMAT_ZX81, FORMAT_ZX81
-        !byte FORMAT_SPECTRUM, FORMAT_SPECTRUM
-        !byte FORMAT_BAUDOT, FORMAT_BAUDOT
-        !byte FORMAT_ASCII
-variant_option
-        !byte 0
-        !byte EOL_CR|ASCII_BBC, EOL_LF|ASCII_LATIN1
-        !byte APPLE_DOS, APPLE_PRODOS, EOL_CR
-        !byte 0
-        !byte 0, 0
-        !byte SCREEN_C64, SCREEN_VIC20, SCREEN_80
-        !byte 0
-        !byte EOL_CRLF
-        !byte EOL_CRLF, EBCDIC_LINES, EBCDIC_RECORDS
-        !byte ZX_ZX81, ZX_ZX80
-        !byte SPECTRUM_TEXT, SPECTRUM_TASWORD
-        !byte VARIANT_ITA2, VARIANT_USTTY
-        !byte EOL_LF
-variant_text_low
-        !byte <t_petscii, <t_bbc, <t_riscos, <t_dos33, <t_prodos, <t_mac
-        !byte <t_atari, <t_speedscript, <t_geowrite, <t_c64, <t_vic20, <t_80
-        !byte <t_cpm, <t_dec, <t_pc, <t_lines, <t_cards, <t_zx81, <t_zx80
-        !byte <t_spectrum, <t_tasword, <t_ita2, <t_ustty, <t_unix
-variant_text_high
-        !byte >t_petscii, >t_bbc, >t_riscos, >t_dos33, >t_prodos, >t_mac
-        !byte >t_atari, >t_speedscript, >t_geowrite, >t_c64, >t_vic20, >t_80
-        !byte >t_cpm, >t_dec, >t_pc, >t_lines, >t_cards, >t_zx81, >t_zx80
-        !byte >t_spectrum, >t_tasword, >t_ita2, >t_ustty, >t_unix
+        !byte >t_bbc, >t_riscos, >t_dos33, >t_prodos, >t_mac
+        !byte >t_speedscript, >t_geowrite, >t_c64, >t_vic20, >t_80, >t_amiga
+        !byte >t_pc, >t_lines, >t_cards, >t_zx81, >t_zx80, >t_spectrum
+        !byte >t_tasword, >t_ita2, >t_ustty, >t_amiga_text, >t_ftxt
+node_count
+        !byte 0, 2, 3, 0, 6, 0, 0, 3, 4, 2, 0
+        !byte 0, 0, 0, 0, 0
+        !byte 0, 0, 0, 0, 0, 2
+        !byte 0, 0, 0, 0, 0, 0
+        !byte 0, 0, 0, 0, 0
+node_value
+        !byte FORMAT_PETSCII, 11, 13, FORMAT_ATASCII, 16, FORMAT_CPM
+        !byte FORMAT_ASCII, 22, 25, 29, FORMAT_ASCII
+        !byte FORMAT_ASCII, FORMAT_ASCII, FORMAT_APPLE, FORMAT_APPLE, FORMAT_ASCII
+        !byte FORMAT_SPEEDSCRIPT, FORMAT_GEOWRITE, FORMAT_SCREEN, FORMAT_SCREEN
+        !byte FORMAT_SCREEN, 31
+        !byte FORMAT_ASCII, FORMAT_EBCDIC, FORMAT_EBCDIC, FORMAT_ZX81, FORMAT_ZX81
+        !byte FORMAT_SPECTRUM, FORMAT_SPECTRUM, FORMAT_BAUDOT, FORMAT_BAUDOT
+        !byte FORMAT_ASCII, FORMAT_FTXT
+node_option
+        !byte 0, 0, 0, 0, 0, 0
+        !byte EOL_CRLF, 0, 0, 0, EOL_LF
+        !byte EOL_CR|ASCII_BBC, EOL_LF|ASCII_LATIN1, APPLE_DOS, APPLE_PRODOS, EOL_CR
+        !byte 0, 0, SCREEN_C64, SCREEN_VIC20
+        !byte SCREEN_80, 0
+        !byte EOL_CRLF, EBCDIC_LINES, EBCDIC_RECORDS, ZX_ZX81, ZX_ZX80
+        !byte SPECTRUM_TEXT, SPECTRUM_TASWORD, VARIANT_ITA2, VARIANT_USTTY
+        !byte EOL_LF|ASCII_LATIN1, 0
 ; the menu's texts (a system's name in capitals, a format's not)
 t_petscii   !pet "petscii (cbm ascii)", 0
 t_acorn     !pet "Acorn", 0
@@ -1863,17 +1861,10 @@ t_teletype  !pet "Teletype", 0
 t_ita2      !pet "ita2 (baudot-murray)", 0
 t_ustty     !pet "us tty", 0
 t_unix      !pet "unix", 0
-; the tree's marks: a format, a system with more than one, a format of an
-; open system
-m_markers
-m_tree_format
-            !pet "# ", 0
-m_tree_system
-            !pet "! ", 0
-m_tree_open !pet "## ", 0
-MARK_FORMAT     = m_tree_format-m_markers
-MARK_SYSTEM     = m_tree_system-m_markers
-MARK_OPEN       = m_tree_open-m_markers
+t_amiga     !pet "Amiga", 0
+t_amiga_text
+            !pet "plain text (latin-1)", 0
+t_ftxt      !pet "iff ftxt (formatted text)", 0
 m_exists    !pet " exists.", PET_RETURN, "replace it (y/n)? ", 0
 m_not_ours  !pet " is not for this conv.", PET_RETURN, 0
 m_not_found_on
@@ -1925,16 +1916,18 @@ in_rvs        = last_cr+1       ; reversed text is being read (reverse_ends)
 pass_state_end= in_rvs+1
 option_side   = pass_state_end  ; ask_format: 0 for the source, 1 for the target
 menu_top      = option_side+1   ; the menu's first row on the screen
-menu_open     = menu_top+1      ; 1: a system is open (its formats shown)
-menu_system   = menu_open+1     ; which
-menu_count    = menu_system+1   ; the lines of the list being chosen from
-menu_bar      = menu_count+1    ; the line the bar is on
-menu_format   = menu_bar+1      ; the format chosen (in variant_format)
-menu_row      = menu_format+1   ; the row being drawn
+menu_depth    = menu_top+1      ; lists opened (0: the systems' only)
+menu_first    = menu_depth+1    ; MENU_DEPTHS: each list's first node,
+menu_count    = menu_first+MENU_DEPTHS ; its lines,
+menu_bar      = menu_count+MENU_DEPTHS ; the line of its bar (or open node),
+menu_index    = menu_bar+MENU_DEPTHS ; and the line being drawn
+menu_drawn    = menu_index+MENU_DEPTHS ; the depth being drawn
+menu_node     = menu_drawn+1    ; the node being drawn
+menu_chosen   = menu_node+1     ; the format chosen (a node)
+menu_row      = menu_chosen+1   ; the row being drawn
 menu_column   = menu_row+1      ; and its column
 menu_reverse  = menu_column+1   ; SCREEN_REVERSE for the bar's line, or 0
-menu_shown    = menu_reverse+1  ; the system being drawn
-menu_line     = menu_shown+1    ; a line of the list
+menu_line     = menu_reverse+1  ; a line of the list
 menu_y        = menu_line+1     ; (put_char keeps Y here)
 menu_work     = menu_y+1        ; 2 work bytes (local names)
 program_vars_end = menu_work+2

@@ -130,7 +130,12 @@ LAST_ROW      = SCREEN_ROWS-1
 UNKNOWN_COLUMN= 9               ; after "unknown: "
 THREE_QUARTERS_SHIFT = 2        ; a round's letters fill at most 3/4 of the heap
 
-; Check a file's words, round after round of letters.
+; Does:  SPELL's start (the SYS lands here): asks for the dictionary's
+;        place and the file, then checks the file's words, round after
+;        round of letters: collect the words, look them up in the
+;        dictionary, then step through the unknown ones with the user.
+; Wants: To be started from BASIC.
+; Gives: Does not return to a caller: it ends through quit, back to BASIC.
 !zone main
 main    jsr start_up            ; variables, screen, drive
         jsr dict_start          ; the dictionary's routines, the REU
@@ -197,11 +202,13 @@ main    jsr start_up            ; variables, screen, drive
         jsr show_summary        ; what was done
         jmp quit                ; and back to BASIC
 
-; Tidy up before going back to BASIC (called by quit, however the program
-; ends): the dictionary's files are closed (so that the cache's file can
-; be opened on the same drive), a cache marked unclean is marked clean
-; again if it was written without a fault, and BASIC's ROM goes back in
-; place.
+; Does:  Tidies up before going back to BASIC (called by quit, however the
+;        program ends): the dictionary's files are closed (so that the
+;        cache's file can be opened on the same drive), a cache marked
+;        unclean is marked clean again if it was written without a fault,
+;        and BASIC's ROM goes back in place.
+; Wants: header_unclean, write_failed.
+; Gives: Files closed; the cache's header clean; BASIC's ROM in.
 cleanup jsr KERNAL_CLRCHN       ; ROM: back to keyboard and screen
         lda #LF_SRC
         jsr KERNAL_CLOSE        ; ROM: a letter being read
@@ -211,10 +218,13 @@ cleanup jsr KERNAL_CLRCHN       ; ROM: back to keyboard and screen
         jmp dict_end            ; BASIC's ROM back (returning from there)
 
 ;---------------------------------------------------------------- the cache
-; Open the cache of the file named (file_name) and read its header. Its
-; layout must be vi64's, it must be the cache of this file, and vi64 must
-; have closed it cleanly. Returns with carry set, after a message, if
-; the cache cannot be used.
+; Does:  Opens the cache of the file named and reads its header. Its
+;        layout must be vi64's, it must be the cache of this file, and vi64
+;        must have closed it cleanly.
+; Wants: file_name and the file's place.
+; Gives: Carry clear, the cache open and header_rec, high_water,
+;        free_count and the rest read; carry set, after a message, if the
+;        cache cannot be used.
 !zone open_cache
 open_cache
         jsr rel_open            ; open it
@@ -318,9 +328,13 @@ open_cache
         sec                     ; report: not usable
         rts
 
-; Open the file's cache (its name made from cur_name) as logical file
-; LF_REL, in the file's place. Returns with carry set if it cannot be
-; opened (drive_status says why; its length is 0 if no drive answered).
+; Does:  Opens the file's vi64 cache as logical file LF_REL, in the file's
+;        place (by its place and name alone: the drive takes the record
+;        length it was made with).
+; Wants: file_name and the file's place.
+; Gives: Carry clear and rel_is_open = 1; carry set if it cannot be
+;        opened (drive_status says why; its length is 0 if no drive
+;        answered).
 !zone rel_open
 rel_open
         ldx #0
@@ -337,7 +351,9 @@ rel_open
         clc                     ; report: open
 .done   rts
 
-; Close the cache's file, if it is open.
+; Does:  Closes the cache's file, if it is open.
+; Wants: rel_is_open.
+; Gives: rel_is_open = 0.
 !zone rel_close
 rel_close
         lda rel_is_open
@@ -348,8 +364,10 @@ rel_close
         jmp KERNAL_CLOSE        ; ROM: close it (and return from there)
 .done   rts
 
-; Open the cache again after a pause in which it was closed; a fault
-; ends the program (the message is printed).
+; Does:  Opens the cache again after a pause in which it was closed; a
+;        fault ends the program (the message is printed).
+; Wants: rel_is_open.
+; Gives: The cache open.
 !zone rel_reopen
 rel_reopen
         lda rel_is_open
@@ -360,7 +378,9 @@ rel_reopen
         jmp quit                ; and leave
 .done   rts
 
-; Point the cache's channel at the first byte of record rec_no.
+; Does:  Points the cache's channel at the first byte of a record.
+; Wants: rec_no = the record; the cache open.
+; Gives: A = the drive's status number.
 !zone rec_position
 rec_position
 .first_byte = 1
@@ -390,8 +410,10 @@ rec_position
         bne .next_char          ; on to the next one
 .sent   jmp KERNAL_CLRCHN       ; ROM: the drive does it now (and return from there)
 
-; Read record rec_no into rec_buf (RECORD_LEN bytes: the drive leaves out
-; 0 bytes at a record's end; they are filled in).
+; Does:  Reads a record of the cache (RECORD_LEN bytes: the drive leaves
+;        out 0 bytes at a record's end; they are filled in).
+; Wants: rec_no = the record.
+; Gives: rec_buf = the record.
 !zone rec_read
 rec_read
         jsr rec_position        ; go to the record
@@ -417,10 +439,12 @@ rec_read
         bne .fill               ; more bytes to fill
 .done   jmp KERNAL_CLRCHN       ; ROM: back to the keyboard (and return from there)
 
-; Write the first write_len bytes of rec_buf to record rec_no, and ask the
-; drive how it went: 00 and 50 (the file was extended) are fine; any
-; other answer ends the program with the drive's message (the header
-; stays unclean, so vi64 says so).
+; Does:  Writes a record of the cache and asks the drive how it went: 00
+;        and 50 (the file was extended) are fine; any other answer ends the
+;        program with the drive's message (the header stays unclean, so
+;        vi64 says so).
+; Wants: rec_no = the record; rec_buf, write_len = how many bytes.
+; Gives: The record written.
 !zone rec_write
 rec_write
         jsr rec_position        ; go to the record
@@ -450,8 +474,11 @@ rec_write
         jmp quit                ; and leave
 .done   rts
 
-; Write the header from header_rec, with the figures of now: marked
-; unclean while changes are being made (header_unclean), clean after.
+; Does:  Writes the cache's header with the figures of now, marked unclean
+;        while changes are being made (header_unclean), clean after.
+; Wants: header_rec; high_water, free_count, free_first and the rest;
+;        header_unclean.
+; Gives: The header record written.
 !zone write_header
 write_header
         lda high_water
@@ -485,8 +512,10 @@ write_header
         sta write_len
         jmp rec_write           ; write it (returning from there)
 
-; Before the first change: the header says the cache is being changed
-; (if the C64 stops now, vi64 says the cache is unclean).
+; Does:  Before the first change: makes the header say the cache is being
+;        changed (if the C64 stops now, vi64 says the cache is unclean).
+; Wants: header_unclean.
+; Gives: header_unclean = 1, the header written.
 !zone mark_unclean
 mark_unclean
         lda header_unclean
@@ -496,8 +525,11 @@ mark_unclean
         jmp write_header        ; write it (returning from there)
 .done   rts
 
-; After the last change: the header says the cache is clean again
-; (unless a write failed: then it stays unclean).
+; Does:  After the last change: makes the header say the cache is clean
+;        again (unless a write failed: then it stays unclean), and closes
+;        the cache.
+; Wants: header_unclean, write_failed.
+; Gives: header_unclean = 0; the cache closed.
 !zone finish_cache
 finish_cache
         lda header_unclean
@@ -511,9 +543,11 @@ finish_cache
         jmp rel_close           ; and close the file (returning from there)
 .done   rts
 
-; Is rec_no a record that can hold a line or a chain (from record 2 up to
-; below the high-water mark)? If not, the cache is damaged: the program
-; ends with a message.
+; Does:  Checks that a record can hold a line or a chain (from record 2 up
+;        to below the high-water mark); if not, the cache is damaged and
+;        the program ends with a message.
+; Wants: rec_no; high_water.
+; Gives: Nothing if it is fine; else it does not return.
 !zone check_rec_no
 check_rec_no
         lda rec_no+1
@@ -531,7 +565,9 @@ check_rec_no
 .damaged
         jmp cache_damaged       ; say so and leave
 
-; The cache is not as vi64 leaves it: say so and leave.
+; Does:  Says that the cache is not as vi64 leaves it, and leaves.
+; Wants: Nothing.
+; Gives: Does not return.
 cache_damaged
         jsr KERNAL_CLRCHN       ; ROM: back to keyboard and screen
         ldx #<m_damaged
@@ -540,12 +576,14 @@ cache_damaged
         jmp quit                ; and leave
 
 ;---------------------------------------------------------------- lines
-; Go through the lines from from_line to to_line (counted from 0), in
-; order, reading each from its records into LINE_TEXT and handing it to
-; collect_line or step_line (pass_mode). The line index is followed
-; record by record from its first; lines before from_line are passed by
-; without being read. A handler that returns with carry set ends the
-; pass early.
+; Does:  Goes through a run of lines in order, reading each from its
+;        records into LINE_TEXT and handing it to collect_line or step_line
+;        (pass_mode). The line index is followed record by record from its
+;        first; lines before from_line are passed by without being read. A
+;        handler that returns with carry set ends the pass early.
+; Wants: from_line, to_line (counted from 0); pass_mode; the cache's
+;        header.
+; Gives: Carry set if a handler ended it early, else clear.
 !zone pass_lines
 pass_lines
         jsr rel_reopen          ; the cache's file is needed
@@ -635,10 +673,12 @@ pass_lines
 .damaged
         jmp cache_damaged       ; say so and leave
 
-; Read the line of index entry index_pos (in index_rec) from its chain of
-; records: its text into LINE_TEXT, its length, whether a RETURN follows
-; it, its records (line_chain) and how many (line_pieces), and whether
-; the index entry says it has more than one (line_multi).
+; Does:  Reads a line from its chain of records: its text into LINE_TEXT,
+;        its length, whether a RETURN follows it, its records and how many,
+;        and whether the index entry says it has more than one.
+; Wants: index_rec, index_pos = the line's index entry.
+; Gives: LINE_TEXT, line_len, the line's flags, line_chain, line_pieces,
+;        line_multi.
 !zone read_text_line
 read_text_line
         lda index_pos           ; the entry: 2 bytes at PIECE_DATA + 2 * index_pos
@@ -714,13 +754,15 @@ read_text_line
 .done   rts
 
 ;---------------------------------------------------------------- words in a line
-; Find the next word to check in LINE_TEXT from scan_pos on: a run of
-; letters, digits and apostrophes, without the apostrophes at its ends.
-; Words with digits, of one letter, longer than WORD_MAX, or starting
-; outside the round's letters are passed by. Returns with carry set if
-; there is none; else word_start and word_end (just after it) give its
-; place, word_buf/word_len hold it in small letters, and scan_pos is
-; past it.
+; Does:  Finds the next word to check in the line: a run of letters,
+;        digits and apostrophes, without the apostrophes at its ends. Words
+;        with digits, of one letter, longer than WORD_MAX, or starting
+;        outside the round's letters are passed by.
+; Wants: LINE_TEXT, line_len; scan_pos = where to look from; the round's
+;        letters (range_lo, range_hi).
+; Gives: Carry clear and word_start, word_end (just after it),
+;        word_buf/word_len = it in small letters, scan_pos past it; carry
+;        set if there is none.
 !zone next_word
 next_word
         ; pass characters that cannot be in a word
@@ -806,8 +848,10 @@ next_word
 .skip_far
         jmp .skip               ; look further (too far away for a branch)
 
-; Can the character in A be part of a word (a letter, a digit or an
-; apostrophe)? Carry clear if it can. A is kept.
+; Does:  Tells whether a character can be part of a word (a letter, a
+;        digit or an apostrophe).
+; Wants: A = the character.
+; Gives: Carry clear if it can, set if not. A is kept.
 !zone word_char
 word_char
         pha
@@ -820,9 +864,11 @@ word_char
 .yes    clc                     ; report: it can
         rts
 
-; Collect the words of the line at hand into the word table. Returns
-; with carry set if the table overflowed and the round was made smaller
-; (the lines must be read again).
+; Does:  Collects the words of the line at hand into the word table; every
+;        16 lines shows how far it is and checks RUN/STOP.
+; Wants: The line (LINE_TEXT, line_len); line_no.
+; Gives: Carry set if the table overflowed and the round was made smaller
+;        (the lines must be read again), else clear.
 !zone collect_line
 collect_line
         lda #0
@@ -861,10 +907,12 @@ collect_line
         inc unchecked+1
         jmp .next_word          ; the next
 
-; The word table is full: make the round's letters fewer, so that their
-; words fill at most 3/4 of the heap (by what they have used so far), but
-; keep at least range_lo. Returns with carry set if the round was made
-; smaller, clear if it could not be.
+; Does:  The word table is full: makes the round's letters fewer, so that
+;        their words fill at most 3/4 of the heap (by what they have used
+;        so far), but keeps at least range_lo.
+; Wants: The letters' byte counts so far; range_lo, range_hi.
+; Gives: Carry set if the round was made smaller (range_hi), clear if it
+;        could not be.
 !zone shrink_round
 shrink_round
 .sum   = scratch_word           ; the bytes of the letters so far
@@ -924,7 +972,9 @@ shrink_round
         rts
 
 ;---------------------------------------------------------------- the word table
-; An empty word table: no entries, every hash chain empty.
+; Does:  Empties the word table: no entries, every hash chain empty.
+; Wants: Nothing.
+; Gives: heap_ptr = heap_start; HASH_LOW/HASH_HIGH cleared.
 !zone table_clear
 table_clear
         lda #<heap_start
@@ -953,9 +1003,10 @@ table_clear
         sta replace_ptr+1
         rts
 
-; Find the word in word_buf/word_len in the table: carry clear and
-; entry_ptr = its entry if it is there, carry set if not. word_hash is set
-; either way.
+; Does:  Looks a word up in the word table.
+; Wants: word_buf/word_len = the word.
+; Gives: Carry clear and entry_ptr = its entry if it is there, carry set
+;        if not; word_hash set either way.
 !zone table_find
 table_find
         lda #0
@@ -1006,9 +1057,12 @@ table_find
         sta entry_ptr+1
         jmp .next_entry         ; look at it
 
-; Add the word in word_buf (just looked for by table_find, so word_hash
-; is set) as a new entry: on line line_no, nothing known. Returns with
-; carry set if there is no room for it. entry_ptr is changed.
+; Does:  Adds a word to the word table as a new entry: on the line at
+;        hand, nothing known about it yet.
+; Wants: word_buf/word_len, just looked for by table_find (word_hash
+;        set); line_no.
+; Gives: Carry clear and the entry added (heap_ptr past it); carry set if
+;        there is no room for it. entry_ptr is changed.
 !zone table_add
 table_add
         clc                     ; where it would end
@@ -1087,8 +1141,10 @@ table_add
         clc                     ; report: added
         rts
 
-; entry_ptr = the first entry of the heap (entries lie one after another,
-; from heap_start up to heap_ptr). Returns with carry set if there is none.
+; Does:  Finds the first entry of the word table (entries lie one after
+;        another, from heap_start up to heap_ptr).
+; Wants: heap_ptr.
+; Gives: entry_ptr = it; carry set if there is none.
 first_entry
         lda #<heap_start
         sta entry_ptr
@@ -1096,7 +1152,9 @@ first_entry
         sta entry_ptr+1
         jmp entry_in_heap       ; is there one? (returning from there)
 
-; entry_ptr = the entry after it. Returns with carry set if there is none.
+; Does:  Finds the entry after an entry (it goes on into entry_in_heap).
+; Wants: entry_ptr = the entry.
+; Gives: entry_ptr = the next; carry set if there is none.
 !zone next_entry
 next_entry
         ldy #ENTRY_LEN          ; its size: ENTRY_TEXT + its length
@@ -1107,7 +1165,10 @@ next_entry
         sta entry_ptr
         bcc entry_in_heap       ; no carry into the high byte
         inc entry_ptr+1         ; (and on into entry_in_heap)
-; Is entry_ptr below heap_ptr (an entry)? Carry clear if it is.
+
+; Does:  Tells whether entry_ptr is below heap_ptr (an entry).
+; Wants: entry_ptr, heap_ptr.
+; Gives: Carry clear if it is, set if not.
 entry_in_heap
         lda entry_ptr
         cmp heap_ptr
@@ -1120,8 +1181,12 @@ entry_in_heap
         rts
 
 ;---------------------------------------------------------------- the dictionary
-; Read the dictionary's files of the round's letters that have words in
-; the table, and mark each word the dictionary holds as known.
+; Does:  Reads the dictionary's files of the round's letters that have
+;        words in the table, and marks each word the dictionary holds as
+;        known. (The cache is closed first: a drive may not keep a REL file
+;        and a SEQ file open at the same time.)
+; Wants: The word table; range_lo, range_hi; the dictionary's place.
+; Gives: The known words marked (ENTRY_FLAGS).
 !zone pass_check
 pass_check
         jsr rel_close           ; (a drive may not keep a REL file and a
@@ -1146,10 +1211,12 @@ pass_check
         bne .next_letter        ; the next (always taken)
 .done   rts
 
-; Let the words of the dictionary's file of letter letter_no pass through
-; the window; each goes to dict_line_end (which looks it up, or compares
-; it with the unknown words: dict_mode). A file that cannot be opened
-; ends the program (the message is printed).
+; Does:  Lets the words of a letter's dictionary file pass through the
+;        window; each goes to dict_line_end (which looks it up, or compares
+;        it with the unknown words, as dict_mode says). A file that cannot
+;        be opened ends the program (the message is printed).
+; Wants: letter_no; dict_mode.
+; Gives: The letter read to its end and closed.
 !zone stream_letter
 stream_letter
         jsr letter_open         ; get its words ready
@@ -1178,12 +1245,15 @@ stream_letter
         jsr dict_line_end       ; a last word without a RETURN
         jmp letter_close        ; done with the letter (returning from there)
 
-; Look at the read_count bytes in the window, one after another: each
-; line of a letter's file is a word, built up in word_buf (a line can run
-; on from one window to the next). Blanks are passed by; a line with
-; anything but letters and apostrophes, or too long, is not a word.
-; (char_class tells at once what each byte is; the window is gone
-; through a page at a time.)
+; Does:  Goes through the bytes in the window, one after another: each line
+;        of a letter's file is a word, built up in word_buf (a line can run
+;        on from one window to the next). Blanks are passed by; a line with
+;        anything but letters and apostrophes, or too long, is not a word.
+;        (char_class tells at once what each byte is; the window is gone
+;        through a page at a time.)
+; Wants: WINDOW, read_count = the bytes there; word_buf/word_len,
+;        junk_line (the line so far).
+; Gives: Each complete line handed to dict_line_end.
 !zone check_window
 check_window
         lda #<WINDOW
@@ -1244,9 +1314,11 @@ check_window
         sta junk_line
         bne .byte_done          ; (always taken) on
 
-; char_class: for each byte, what it is in a dictionary's file: a letter
-; (as a small letter) or an apostrophe (as itself), or CLASS_RETURN,
-; CLASS_BLANK or CLASS_JUNK.
+; Does:  Fills char_class: for each byte, what it is in a dictionary's
+;        file: a letter (as a small letter) or an apostrophe (as itself),
+;        or CLASS_RETURN, CLASS_BLANK or CLASS_JUNK.
+; Wants: Nothing.
+; Gives: char_class (256 bytes).
 !zone make_char_class
 make_char_class
         ldx #0
@@ -1269,9 +1341,12 @@ make_char_class
         bne .next               ; the next value
         rts
 
-; The end of a line of the dictionary: if it held a word, mark the word
-; known in the table (if the table has it), or (finding suggestions)
-; compare it with the unknown words; then start a new line.
+; Does:  At the end of a line of the dictionary: if it held a word, marks
+;        the word known in the table (if the table has it), or (finding
+;        suggestions) compares it with the unknown words; then starts a new
+;        line.
+; Wants: word_buf/word_len, junk_line; dict_mode.
+; Gives: The word handled; word_len = junk_line = 0.
 !zone dict_line_end
 dict_line_end
         lda junk_line
@@ -1296,11 +1371,14 @@ dict_line_end
         rts
 
 ;---------------------------------------------------------------- suggestions
-; Find close words for the round's unknown words. For each letter, the
-; unknown words that start with it, or have it as their second letter,
-; are compared, UNKNOWN_BATCH at a time, with every word of its file. The
-; suggestions go after the word table in the heap (sugg_start up to
-; sugg_ptr); if the heap fills, sugg_full is set and no more are kept.
+; Does:  Finds close words for the round's unknown words. For each letter,
+;        the unknown words that start with it, or have it as their second
+;        letter, are compared, UNKNOWN_BATCH at a time, with every word of
+;        its file. The suggestions go after the word table in the heap
+;        (sugg_start up to sugg_ptr); if the heap fills, sugg_full is set
+;        and no more are kept.
+; Wants: The word table with the unknown words; range_lo, range_hi.
+; Gives: The suggestions; sugg_start, sugg_ptr, sugg_full.
 !zone pass_suggest
 pass_suggest
         lda heap_ptr            ; the suggestions go after the word table
@@ -1344,10 +1422,14 @@ pass_suggest
         sta dict_mode
 .done   rts
 
-; Collect up to UNKNOWN_BATCH unknown entries that start with letter
-; letter_no, or have it as their second letter: their addresses in
-; batch_list, how many in batch_count. batch_more = 1 if more are left;
-; batch_resume is then the entry to go on from (0: from the first).
+; Does:  Collects up to UNKNOWN_BATCH unknown entries that start with a
+;        letter, or have it as their second letter, with their sets of
+;        letters.
+; Wants: letter_no; batch_resume = the entry to go on from (0: from the
+;        first).
+; Gives: batch_list = their addresses, batch_count = how many (and their
+;        lengths and sets); batch_more = 1 if more are left, batch_resume
+;        then the entry to go on from.
 !zone collect_batch
 collect_batch
         lda #0
@@ -1437,9 +1519,11 @@ collect_batch
 .all_looked_at
         rts
 
-; The dictionary's word in word_buf/word_len: is it close to any of the
-; batch's unknown words? It becomes a suggestion for each one it is
-; close to. Its set of letters is made the first time it is needed.
+; Does:  Compares a dictionary word with the batch's unknown words: it
+;        becomes a suggestion for each one it is close to. Its set of
+;        letters is made the first time it is needed.
+; Wants: word_buf/word_len = the dictionary's word; the batch.
+; Gives: Suggestions added (see add_suggestion).
 !zone compare_batch
 compare_batch
         lda #0
@@ -1495,8 +1579,10 @@ compare_batch
         bne .next               ; the next (always taken)
 .done   rts
 
-; The dictionary's word's set of letters (word_mask), and the letters it
-; lacks (word_mask_not).
+; Does:  Makes the dictionary's word's set of letters, and the letters it
+;        lacks.
+; Wants: word_buf/word_len.
+; Gives: word_mask, word_mask_not.
 !zone word_set
 word_set
         lda #<word_buf
@@ -1517,12 +1603,15 @@ word_set
         sta mask_made
         rts
 
-; Could the unknown word of the batch at batch_pos and the dictionary's
-; word be dist_left edits apart, by the letters they have? An edit adds
-; at most one letter to those one word has and the other lacks, so
-; neither may have more such letters than dist_left. Returns with carry
-; set if they cannot be that close. (The bytes are counted one by one,
-; not in a loop: this is done for very many pairs.)
+; Does:  Tells whether an unknown word of the batch and the dictionary's
+;        word could be dist_left edits apart, by the letters they have: an
+;        edit adds at most one letter to those one word has and the other
+;        lacks, so neither may have more such letters than dist_left. (The
+;        bytes are counted one by one, not in a loop: this is done for
+;        very many pairs.)
+; Wants: batch_pos = the unknown word; batch_masks; word_mask,
+;        word_mask_not; dist_left; bit_counts.
+; Gives: Carry set if they cannot be that close, else clear.
 !zone letters_differ
 letters_differ
 .only = scratch_e               ; letters only one of them has
@@ -1598,8 +1687,10 @@ letters_differ
         sec                     ; report: they cannot be
         rts
 
-; mask_out = the set of letters of the A characters at src_ptr (a bit
-; for each letter: bit L of byte L/8; apostrophes do not count).
+; Does:  Makes the set of letters of some characters: a bit for each
+;        letter, bit L of byte L/8 (apostrophes do not count).
+; Wants: A = how many characters; src_ptr = them (small letters).
+; Gives: mask_out (MASK_BYTES bytes).
 !zone make_mask
 make_mask
         sta .length
@@ -1647,8 +1738,11 @@ letter_byte
         !byte 2, 2, 2, 2, 2, 2, 2, 2 ; q-x: byte 2
         !byte 3, 3              ; y-z: byte 3
 
-; bit_counts: for each byte value, how many of its bits are set (each is
-; the count of the value shifted right once, plus the bit shifted out).
+; Does:  Fills bit_counts: for each byte value, how many of its bits are
+;        set (each is the count of the value shifted right once, plus the
+;        bit shifted out).
+; Wants: Nothing.
+; Gives: bit_counts (256 bytes).
 !zone make_bit_counts
 make_bit_counts
         ldx #0
@@ -1665,14 +1759,17 @@ make_bit_counts
         bne .next               ; the next value
         rts
 
-; The fewest edits (a letter put in, taken out or changed, or two
-; neighbours swapped) that turn the unknown word (unknown_ptr, sugg_len),
-; from character Y on, into the dictionary's word (word_buf, word_len),
-; from character X on, if that is at most dist_left: A = that number, or
-; TOO_FAR. dist_left is kept. Where the words differ it tries each edit
-; and calls itself for the rest with one edit fewer (so at most two deep);
-; each depth keeps its places and its best so far in dist_y, dist_x and
-; dist_best (at dist_left after its edit).
+; Does:  Works out the fewest edits (a letter put in, taken out or
+;        changed, or two neighbours swapped) that turn the unknown word,
+;        from a character on, into the dictionary's word, from a character
+;        on, if that is at most dist_left. Where the words differ it tries
+;        each edit and calls itself for the rest with one edit fewer (so at
+;        most two deep); each depth keeps its places and its best so far in
+;        dist_y, dist_x and dist_best (at dist_left after its edit).
+; Wants: Y = the place in the unknown word (unknown_ptr, sugg_len); X =
+;        the place in the dictionary's word (word_buf, word_len);
+;        dist_left.
+; Gives: A = the number of edits, or TOO_FAR; dist_left kept.
 !zone dist_min
 dist_min
         ; pass the characters both have
@@ -1794,12 +1891,16 @@ dist_min
         cmp #MAX_DISTANCE       ; (carry clear: 1)
         rts
 
-; Keep the dictionary's word (word_buf/word_len) as a suggestion for the
-; unknown word at entry_ptr (unknown_ptr), A edits away (1 or 2), ranked:
-; a swap of two neighbours first, then one other edit, then two. A word
-; keeps up to SUGGEST_MAX swaps and SUGGEST_MAX single edits (so the
-; nearest are never crowded out, whatever order they come in), and double
-; edits only while it has fewer than SUGGEST_MAX suggestions in all.
+; Does:  Keeps the dictionary's word as a suggestion for an unknown word,
+;        ranked: a swap of two neighbours first, then one other edit, then
+;        two. A word keeps up to SUGGEST_MAX swaps and SUGGEST_MAX single
+;        edits (so the nearest are never crowded out, whatever order they
+;        come in), and double edits only while it has fewer than
+;        SUGGEST_MAX suggestions in all.
+; Wants: A = the edits (1 or 2); entry_ptr (unknown_ptr) = the unknown
+;        word's entry; word_buf/word_len; sugg_ptr.
+; Gives: The suggestion's record at sugg_ptr (moved on), the entry's
+;        counts; sugg_full = 1 if the heap is full.
 !zone add_suggestion
 add_suggestion
 .count = scratch_e              ; the word's counts (ENTRY_SUGGEST)
@@ -1914,9 +2015,10 @@ add_suggestion
 .stored rts
 .add = sugg_add                 ; the count added for this rank
 
-; Do the unknown word (unknown_ptr, sugg_len) and the dictionary's word
-; (word_buf, word_len) differ only by two neighbours swapped? Carry clear
-; if they do.
+; Does:  Tells whether the unknown word and the dictionary's word differ
+;        only by two neighbours swapped.
+; Wants: unknown_ptr, sugg_len; word_buf, word_len.
+; Gives: Carry clear if they do, set if not.
 !zone is_swap
 is_swap
         lda sugg_len
@@ -1957,9 +2059,12 @@ is_swap
         sec                     ; report: not a swap
         rts
 
-; The suggestions for the word at hand (entry_ptr): up to SUGGEST_MAX,
-; the nearest first, without doubles (a dictionary may hold a word
-; twice): their records' addresses in sugg_shown, how many in sugg_count.
+; Does:  Gathers the suggestions for the word at hand: up to SUGGEST_MAX,
+;        the nearest first, without doubles (a dictionary may hold a word
+;        twice).
+; Wants: entry_ptr = the word's entry; the suggestions (sugg_start to
+;        sugg_ptr).
+; Gives: sugg_shown = their records' addresses, sugg_count = how many.
 !zone find_suggestions
 find_suggestions
         lda #0
@@ -2020,8 +2125,10 @@ find_suggestions
         bne .next_distance      ; the next rank
 .done   rts
 
-; Is the word of the record at src_ptr one of those in sugg_shown? Carry
-; clear if it is.
+; Does:  Tells whether a suggestion's word is one of those gathered
+;        already.
+; Wants: src_ptr = its record; sugg_shown, sugg_count.
+; Gives: Carry clear if it is, set if not.
 !zone shown_already
 shown_already
         lda #0
@@ -2059,9 +2166,11 @@ shown_already
         bne .next_shown         ; the next one shown (always taken)
 .done   rts
 
-; Copy suggestion A (0 to 3) into input_buf/input_len, with capitals as
-; the word it replaces has them: all capitals if the word has only
-; capitals, else a capital first if the word starts with one.
+; Does:  Copies a suggestion into the typed line, with capitals as the
+;        word it replaces has them: all capitals if the word has only
+;        capitals, else a capital first if the word starts with one.
+; Wants: A = the suggestion (0 to 3); sugg_shown; the word at hand.
+; Gives: input_buf/input_len.
 !zone suggestion_to_input
 suggestion_to_input
         asl
@@ -2108,8 +2217,11 @@ suggestion_to_input
         bne .capitals           ; the next
 .done   rts
 
-; input_buf at X: a small letter there becomes a capital (as typed with
-; SHIFT). X is kept.
+; Does:  Makes a small letter in the typed line a capital (as typed with
+;        SHIFT).
+; Wants: X = its place in input_buf.
+; Gives: input_buf changed (nothing if it is not a small letter). X is
+;        kept.
 !zone capital_at
 capital_at
         lda input_buf,x
@@ -2121,8 +2233,10 @@ capital_at
         sta input_buf,x
 .done   rts
 
-; Is A a capital letter (as typed with SHIFT, or as some files hold
-; them)? Carry clear if it is.
+; Does:  Tells whether a character is a capital letter (as typed with
+;        SHIFT, or as some files hold them, at $61-$7a).
+; Wants: A = the character.
+; Gives: Carry clear if it is, set if not.
 !zone is_capital
 is_capital
         cmp #PET_SHIFTED_A
@@ -2138,9 +2252,11 @@ is_capital
         sec                     ; report: not a capital
         rts
 
-; How many table words are unknown (unknown_count), and the lines from
-; the first to the last that hold one (from_line, to_line). After "add
-; every word", unknown words are added at once instead.
+; Does:  Counts the table's unknown words and finds the lines from the
+;        first to the last that hold one. After "add every word", unknown
+;        words are added at once instead.
+; Wants: The word table, its known marks; add_all.
+; Gives: unknown_count; from_line, to_line.
 !zone find_unknown
 find_unknown
         lda #0
@@ -2197,7 +2313,9 @@ find_unknown
         bcc .next_entry         ; there is one
 .done   rts
 
-; Mark the entry at entry_ptr known and to be added, and count it.
+; Does:  Marks a table entry known and to be added, and counts it.
+; Wants: entry_ptr = the entry.
+; Gives: Its flags set; added one more.
 !zone add_entry
 add_entry
         ldy #ENTRY_FLAGS
@@ -2210,9 +2328,11 @@ add_entry
 .counted
         rts
 
-; Add the words marked to be added (in this round's table) to their
-; letters' files: each letter's file is opened for appending (or made),
-; and the REU's copy of it is forgotten.
+; Does:  Adds the words marked to be added (in this round's table) to their
+;        letters' files: each letter's file is opened for appending (or
+;        made), and the REU's copy of it is forgotten.
+; Wants: The word table; range_lo, range_hi; the dictionary's place.
+; Gives: The words in the files. A fault ends the program.
 !zone save_added
 save_added
         lda range_lo
@@ -2277,8 +2397,10 @@ save_added
 .done   rts
 .end = scratch_e                ; where the word ends in its entry
 
-; Open the file of letter letter_no to add words at its end ("a,s,a"),
-; or make it ("a,s,w") if there is none. A fault ends the program.
+; Does:  Opens a letter's file to add words at its end ("a,s,a"), or makes
+;        it ("a,s,w") if there is none. A fault ends the program.
+; Wants: letter_no; letter_exists.
+; Gives: The file open as LF_DST.
 !zone open_letter_out
 open_letter_out
         jsr select_dict         ; in the dictionary's place
@@ -2300,9 +2422,11 @@ open_letter_out
         jmp quit                ; not possible (the message is printed)
 .done   rts
 
-; Close the letter's file after adding to it, and check that the drive
-; took it all; the letter has a file now, and the REU's copy of it is
-; out of date.
+; Does:  Closes the letter's file after adding to it, and checks that the
+;        drive took it all; the letter has a file now, and the REU's copy
+;        of it is out of date. A fault ends the program.
+; Wants: letter_no.
+; Gives: letter_exists set; the REU's copy forgotten.
 !zone close_letter_out
 close_letter_out
         lda #LF_DST
@@ -2318,7 +2442,10 @@ close_letter_out
         jmp forget_letter       ; the REU's copy is out of date (returning from there)
 
 ;---------------------------------------------------------------- stepping through
-; Go through the lines that hold unknown words, stopping at each.
+; Does:  Goes through the lines that hold unknown words, stopping at each
+;        (see step_line).
+; Wants: from_line, to_line (see find_unknown).
+; Gives: As pass_lines: carry set if the user quit.
 !zone pass_step
 pass_step
         lda #PASS_STEP
@@ -2328,8 +2455,11 @@ pass_step
         sta pass_mode
         rts
 
-; Collect: go through every line and collect the round's words. Returns
-; with carry set if the table overflowed and the round was made smaller.
+; Does:  Goes through every line and collects the round's words, showing
+;        "reading notes: line 128" as it goes.
+; Wants: The round's letters; an empty word table.
+; Gives: Carry set if the table overflowed and the round was made
+;        smaller, else clear.
 !zone pass_collect
 pass_collect
         jsr show_reading        ; "reading notes:"
@@ -2358,8 +2488,13 @@ pass_collect
 .again  sec                     ; report: read the lines again
         rts
 
-; Stop at each unknown word of the line at hand, and do what the user
-; says. Returns with carry set if the user quits.
+; Does:  Stops at each unknown word of the line at hand, shows it in its
+;        place with suggestions, and does what the user says (add, change,
+;        change everywhere, skip, add all, quit).
+; Wants: The line (LINE_TEXT, line_len); the word table and the
+;        suggestions.
+; Gives: The line changed and written if the user changed a word; carry
+;        set if the user quits (RUN/STOP counts as q).
 !zone step_line
 step_line
         lda #0
@@ -2475,7 +2610,9 @@ step_line
         jsr show_looking        ; "looking..."
         jmp .next_word          ; the next word
 
-; Wait for a key (with the cursor hidden); A = the key.
+; Does:  Waits for a key (the cursor stays hidden).
+; Wants: Nothing.
+; Gives: A = the key.
 !zone wait_key
 wait_key
         ; poll the keyboard until a key arrives
@@ -2484,7 +2621,9 @@ wait_key
         beq .wait               ; no key yet
         rts
 
-; Ask "add every unknown word from here on (y/n)?". Carry set for yes.
+; Does:  Asks "add every unknown word from here on (y/n)?".
+; Wants: Nothing.
+; Gives: Carry set for yes, clear for no.
 ask_add_all
         jsr ask_row             ; on the question row
         ldx #<m_add_all
@@ -2492,8 +2631,10 @@ ask_add_all
         jsr print               ; the question
         jmp ask_yes_no          ; the answer (returning from there)
 
-; Ask what to change the word to, offering the word as it stands; the
-; answer is in input_buf/input_len. Returns with carry set if cancelled.
+; Does:  Asks what to change the word to, offering the word as it stands.
+; Wants: word_start, word_end in LINE_TEXT.
+; Gives: Carry clear and the answer in input_buf/input_len; carry set if
+;        cancelled.
 !zone ask_replacement
 ask_replacement
         jsr ask_row             ; on the question row
@@ -2513,7 +2654,10 @@ ask_replacement
         ldx #REPLACE_MAX
         jmp read_line_edit      ; let the user change it (returning from there)
 
-; Clear the rows from the question row down, and put the cursor there.
+; Does:  Clears the rows from the question row down and puts the cursor
+;        there.
+; Wants: Nothing.
+; Gives: The rows clear; the cursor on ASK_ROW.
 ask_row lda #ASK_ROW
         ldx #LAST_ROW
         jsr clear_rows          ; clear them
@@ -2521,10 +2665,12 @@ ask_row lda #ASK_ROW
         ldy #0
         jmp cursor_to           ; the cursor there (returning from there)
 
-; Change the word (word_start to word_end in LINE_TEXT) to the text in
-; input_buf/input_len, and write the line to the cache. scan_pos goes
-; past the new text. Returns with carry set, after a message, if the
-; line would be longer than a line can be.
+; Does:  Changes the word in the line to the text typed, and writes the
+;        line to the cache.
+; Wants: word_start, word_end in LINE_TEXT; input_buf/input_len.
+; Gives: Carry clear and the line written, scan_pos past the new text;
+;        carry set, after a message, if the line would be longer than a
+;        line can be.
 !zone change_word
 change_word
 .old_len = scratch_e            ; the word's length
@@ -2602,9 +2748,11 @@ change_word
         sec                     ; report: not changed
         rts
 
-; Keep the replacement just made (input_buf) for the word's entry, so
-; that it is changed everywhere from now on. If there is no room left
-; for it, it is changed here only (and a message says so).
+; Does:  Keeps the replacement just made for the word's entry, so that it
+;        is changed everywhere from now on. If there is no room left for
+;        it, it is changed here only (and a message says so).
+; Wants: input_buf/input_len; entry_ptr; replace_ptr.
+; Gives: The entry's replacement set; replace_ptr moved on.
 !zone keep_replacement
 keep_replacement
 .end = scratch_word             ; where it would end
@@ -2654,9 +2802,11 @@ keep_replacement
         sta replace_ptr+1
         rts
 
-; The word at hand was changed everywhere before: change it the same way
-; here, without asking. Returns with carry set if it does not fit (then
-; the user is asked about it as about any unknown word).
+; Does:  Changes the word at hand the same way as before, without asking
+;        (it was changed everywhere).
+; Wants: entry_ptr = its entry (with its replacement).
+; Gives: As change_word; carry set if it does not fit (then the user is
+;        asked about it as about any unknown word).
 !zone change_everywhere
 change_everywhere
         ldy #ENTRY_REPLACE      ; its replacement
@@ -2679,10 +2829,13 @@ change_everywhere
 .copied jmp change_word         ; change it (returning from there)
 
 ;---------------------------------------------------------------- writing a line
-; Write the line at hand (LINE_TEXT, line_len) to its records: as many as
-; it needs now. More come from the high-water mark; records no longer
-; needed go onto the free stack; the index entry is rewritten if the line
-; comes to need more than one record (or no longer does).
+; Does:  Writes the line at hand to its records: as many as it needs now.
+;        More come from the high-water mark; records no longer needed go
+;        onto the free stack; the index entry is rewritten if the line
+;        comes to need more than one record (or no longer does).
+; Wants: LINE_TEXT, line_len, the line's flags, line_chain, line_pieces,
+;        line_multi, index_rec/index_pos.
+; Gives: The records and the header written (marked unclean first).
 !zone write_line
 write_line
 .needed = scratch_e             ; records the line needs now
@@ -2833,8 +2986,10 @@ write_line
 .finished
         rts
 
-; Rewrite the line's index entry (in index_rec, entry index_pos) with
-; line_multi, and write the index record.
+; Does:  Rewrites the line's index entry with line_multi, and writes the
+;        index record.
+; Wants: index_rec, index_pos, index_rec_no; line_multi.
+; Gives: The record written.
 !zone rewrite_index_entry
 rewrite_index_entry
         lda index_pos           ; the entry's high byte
@@ -2858,8 +3013,10 @@ rewrite_index_entry
         sta write_len
         jmp rec_write           ; write it (returning from there)
 
-; rec_no = a new record, from the high-water mark. If there are no record
-; numbers left, the program ends with a message.
+; Does:  Takes a new record from the high-water mark. If there are no
+;        record numbers left, the program ends with a message.
+; Wants: high_water.
+; Gives: rec_no = the record; high_water one more.
 !zone new_record
 new_record
         lda high_water+1
@@ -2878,10 +3035,13 @@ new_record
         jsr print               ; "the cache is full"
         jmp quit                ; and leave
 
-; Put record rec_no onto the free stack, so that vi64 uses it again (it
-; is dropped if the stack is full or cannot be followed). The stack's
-; records are full but for the last; a new last record comes from the
-; high-water mark. The caller writes the header.
+; Does:  Puts a record onto the free stack, so that vi64 uses it again (it
+;        is dropped if the stack is full or cannot be followed). The
+;        stack's records are full but for the last; a new last record comes
+;        from the high-water mark.
+; Wants: rec_no = the record; the free stack's chain (loaded the first
+;        time).
+; Gives: free_count one more (the caller writes the header).
 !zone free_push
 free_push
         lda rec_no              ; (kept while the chain is followed)
@@ -2991,9 +3151,12 @@ free_push
         inc free_count+1
 .done   rts
 
-; Follow the free stack's chain from its first record: its length, its
-; last record and how many entries that holds. If it is not as vi64
-; leaves it, free_broken is set (records are then not given back).
+; Does:  Follows the free stack's chain from its first record: its length,
+;        its last record and how many entries that holds.
+; Wants: free_first, free_count.
+; Gives: free_loaded = 1; free_chain_len, free_last, free_last_count;
+;        free_broken = 1 if it is not as vi64 leaves it (records are then
+;        not given back).
 !zone load_free_chain
 load_free_chain
 .total = scratch_word           ; the entries counted
@@ -3066,7 +3229,10 @@ load_free_chain
         rts
 
 ;---------------------------------------------------------------- the screen
-; "reading notes: line" for the collecting pass; the line numbers follow.
+; Does:  Shows "reading notes: line" for the collecting pass, and notes
+;        where the line numbers go.
+; Wants: file_name.
+; Gives: progress_row, progress_column.
 !zone show_reading
 show_reading
         jsr newline             ; a line of its own
@@ -3083,7 +3249,9 @@ show_reading
         sty progress_column
         rts
 
-; Show the line number (line_no + 1) where show_reading left room for it.
+; Does:  Shows the line number where show_reading left room for it.
+; Wants: line_no; progress_row, progress_column.
+; Gives: The number on the screen.
 show_progress
         ldx progress_row
         ldy progress_column
@@ -3092,7 +3260,10 @@ show_progress
         lda #0
         jmp print_number        ; print it (returning from there)
 
-; number = line_no + 1 (lines are counted from 1 on the screen).
+; Does:  Works out the line number to show (lines are counted from 1 on
+;        the screen).
+; Wants: line_no.
+; Gives: number = line_no + 1 (3 bytes).
 !zone line_number
 line_number
         clc
@@ -3106,7 +3277,9 @@ line_number
         sta number+2
         rts
 
-; "close words s" while a letter is read for suggestions.
+; Does:  Shows "close words s" while a letter is read for suggestions.
+; Wants: letter_no.
+; Gives: The text on the screen.
 show_suggesting
         jsr newline             ; a line of its own
         ldx #<m_close_words
@@ -3117,7 +3290,9 @@ show_suggesting
         adc #PET_LETTER_A
         jmp KERNAL_CHROUT       ; ROM: the letter (and return from there)
 
-; "checking s" while the dictionary's letter is read.
+; Does:  Shows "checking s" while the dictionary's letter is read.
+; Wants: letter_no.
+; Gives: The text on the screen.
 show_checking
         jsr newline             ; a line of its own
         ldx #<m_checking
@@ -3128,8 +3303,11 @@ show_checking
         adc #PET_LETTER_A
         jmp KERNAL_CHROUT       ; ROM: the letter (and return from there)
 
-; Show the line at hand with the unknown word reversed, the word, its line
-; number and the keys.
+; Does:  Shows the line at hand with the unknown word reversed, the word,
+;        its line number and the keys, on a clear screen.
+; Wants: The line (LINE_TEXT, line_len); word_start, word_end; line_no;
+;        file_name.
+; Gives: The screen drawn.
 !zone show_stop
 show_stop
         lda #PET_CLEAR
@@ -3211,8 +3389,11 @@ show_stop
         ldy #>m_keys
         jmp print               ; (returning from there)
 
-; Rows 10-13: the suggestions for the word at hand, numbered 1 to 4 (or,
-; if there are none, that there are none).
+; Does:  Shows the suggestions for the word at hand on rows 10-13,
+;        numbered 1 to 4 (or, if there are none, says so; nothing if none
+;        were kept because the heap was full).
+; Wants: entry_ptr; the suggestions.
+; Gives: sugg_shown, sugg_count (see find_suggestions).
 !zone show_suggestions
 show_suggestions
         jsr find_suggestions    ; which?
@@ -3266,14 +3447,19 @@ show_suggestions
         bne .next               ; the next suggestion (always taken)
 .done   rts
 
-; "looking..." on the question row while the next word is looked for.
+; Does:  Shows "looking..." on the question row while the next word is
+;        looked for.
+; Wants: Nothing.
+; Gives: The text on the screen.
 show_looking
         jsr ask_row             ; the question row, cleared
         ldx #<m_looking
         ldy #>m_looking
         jmp print               ; (returning from there)
 
-; What was done: lines, unknown words, changes, words added.
+; Does:  Shows what was done: lines, unknown words, changes, words added.
+; Wants: cache_lines and the counters.
+; Gives: The summary on a clear screen.
 !zone show_summary
 show_summary
         lda #PET_CLEAR
@@ -3328,7 +3514,9 @@ show_summary
         jsr print               ; how to keep the changes
 .done   rts
 
-; Print the 2-byte counter at X/Y.
+; Does:  Prints a 2-byte counter in decimal.
+; Wants: X/Y = the counter's address (low/high).
+; Gives: It on the screen; number used up.
 !zone print_count
 print_count
         stx string_ptr

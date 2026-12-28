@@ -27,8 +27,11 @@
 ;======================================================================
 ; drive I/O
 ;======================================================================
-; Open logical file A (which is also the secondary address) on the
-; drive "dev", with the name in namebuf.
+; Does:  Opens a file on the drive.
+; Wants: A = the logical file (also used as the secondary address);
+;        device = the drive; name_buf/name_len = the name.
+; Gives: The KERNAL's OPEN result: carry set and A = its error number if
+;        it failed.
 !zone open_file
 open_file
 .file = scratch0                ; the logical file number
@@ -43,10 +46,13 @@ open_file
         jsr KERNAL_SETNAM       ; ROM: the name
         jmp KERNAL_OPEN         ; ROM: open the file (and return from there)
 
-; Read the drive's status message into drive_status; drive_error = its
-; number (00 means all is well; then the result is zero, for a branch).
-; Returns with carry set, and a "device not present" message, if the
-; drive does not answer.
+; Does:  Reads the drive's status message from the command channel.
+; Wants: The command channel open (LF_CMD).
+; Gives: drive_status/drive_status_len = the message (at most 38
+;        characters), drive_error = its number; carry clear, and A = the
+;        number (00: all is well, a zero result for a branch). Carry set,
+;        and the message "device not present", if the drive does not
+;        answer.
 !zone read_drive_status
 read_drive_status
 .tens       = scratch0          ; the first digit, times 2
@@ -111,8 +117,10 @@ read_drive_status
         sec                     ; report: no answer
         rts
 
-; Send the first X bytes of dos_command to the drive's command channel.
-; Returns with carry set if the channel cannot be written.
+; Does:  Sends a command to the drive's command channel.
+; Wants: dos_command = the command's bytes, X = how many; the command
+;        channel open.
+; Gives: Carry set if the channel cannot be written, else clear.
 !zone send_command
 send_command
 .length = scratch1
@@ -136,7 +144,10 @@ send_command
         sec                     ; report: not sent
         rts
 
-; Point the REL file's channel at the first byte of record rec_no.
+; Does:  Points the REL file's channel at the first byte of a record.
+; Wants: rec_no = the record (from 1); the REL file and the command
+;        channel open.
+; Gives: Carry set if the command could not be sent.
 !zone rel_position
 rel_position
 .first_byte  = 1
@@ -154,8 +165,10 @@ rel_position
         ldx #.command_len
         jmp send_command        ; send it (and return from there)
 
-; Read record rec_no into the memory at io_ptr: always RECORD_LEN bytes
-; (the drive leaves out 0 bytes at a record's end; they are filled in).
+; Does:  Reads a record from the REL file: always RECORD_LEN bytes (the
+;        drive leaves out 0 bytes at a record's end; they are filled in).
+; Wants: rec_no = the record; io_ptr = where its bytes go.
+; Gives: The record at io_ptr.
 !zone rel_read
 rel_read
         jsr rel_position        ; go to the record
@@ -181,7 +194,9 @@ rel_read
         bne .fill               ; more bytes to fill
 .done   jmp KERNAL_CLRCHN       ; ROM: back to the keyboard (and return)
 
-; Write write_len bytes from io_ptr to record rec_no.
+; Does:  Writes a record to the REL file.
+; Wants: rec_no = the record; io_ptr = its bytes, write_len = how many.
+; Gives: The record sent to the drive (check_rel_write asks how it went).
 !zone rel_write
 rel_write
         jsr rel_position        ; go to the record
@@ -197,10 +212,13 @@ rel_write
         bne .next_byte          ; more bytes to write
         jmp KERNAL_CLRCHN       ; ROM: back to keyboard and screen (and return)
 
-; After writing a record beyond the old end of the REL file: check the
-; drive's status. 00 and 50 ("record not present": the file was
-; extended) are fine; anything else becomes the message, sets io_error
-; and returns with carry set.
+; Does:  After writing a record beyond the old end of the REL file: checks
+;        the drive's status. 00 and 50 ("record not present": the file
+;        was extended) are fine; anything else becomes the message.
+;        Writes going to the REU are checked when they reach the disk.
+; Wants: The record just written.
+; Gives: Carry clear if fine; carry set, io_error = 1 and the drive's
+;        message if not.
 !zone check_rel_write
 check_rel_write
         jsr reu_routed          ; did the record go to the REU instead?
@@ -230,7 +248,11 @@ check_rel_write
 ; until the slot is needed for another line.
 ;======================================================================
 !zone cache
-; Empty the cache: no slot holds a record, in the order 0, 1, 2 ...
+
+; Does:  Empties the line cache: no slot holds a line, in the order 0, 1,
+;        2 ...
+; Wants: cache_slots.
+; Gives: cache_tag_low/high and cache_dirty cleared, cache_order set.
 cache_init
         ldx cache_slots
         dex
@@ -246,8 +268,9 @@ cache_init
         bpl .next_slot          ; more slots
         rts
 
-; Find the line whose first record is rec_no in the cache: carry clear and
-; X = its slot if it is there, carry set if not.
+; Does:  Looks for a line in the line cache.
+; Wants: rec_no = the line's first record.
+; Gives: Carry clear and X = its slot if it is there, carry set if not.
 cache_find
         ldx cache_slots
         dex
@@ -265,8 +288,10 @@ cache_find
 .found  clc                     ; report: found
         rts
 
-; Make slot X the most recently used (X is kept): move it to the front
-; of cache_order.
+; Does:  Makes a slot the most recently used: moves it to the front of
+;        cache_order.
+; Wants: X = the slot.
+; Gives: cache_order changed; X kept.
 cache_touch
 .slot = scratch2
         stx .slot
@@ -291,9 +316,11 @@ cache_touch
         tax
         rts
 
-; Take a slot for the line of rec_no: X = the slot. It is the least
-; recently used slot whose line does not wait to be written; when every
-; line waits, the least recently used one is written first.
+; Does:  Takes a slot for a line: the least recently used slot whose line
+;        does not wait to be written; when every line waits, the least
+;        recently used one is written first.
+; Wants: rec_no = the line's first record.
+; Gives: X = the slot, tagged with rec_no.
 cache_victim
         ldy cache_slots
         ; look from the least recently used slot on for one that does not wait
@@ -314,9 +341,11 @@ cache_victim
         sta cache_tag_high,x
         rts
 
-; Point rec_ptr at the image of the line whose first record is rec_no,
-; reading its chain from the disk into the cache first if it is not
-; there. rec_no is kept.
+; Does:  Gets a line's image from the line cache, reading its chain of
+;        records into the cache first if it is not there.
+; Wants: rec_no = the line's first record.
+; Gives: rec_ptr = the line's image; the slot is the most recently used.
+;        rec_no is kept.
 cache_get
         jsr cache_find          ; in the cache?
         bcc .hit                ; yes
@@ -340,8 +369,11 @@ cache_get
         sta rec_ptr+1
         rts
 
-; Put a copy of the line image at io_ptr in the cache, as the line whose
-; first record is rec_no.
+; Does:  Puts a copy of a line image into the line cache, as written (it
+;        is on the disk or in the REU).
+; Wants: io_ptr = the image (IMAGE_SIZE bytes); rec_no = the line's first
+;        record.
+; Gives: X = its slot (the most recently used); rec_ptr = the copy.
 cache_put
         jsr cache_find          ; is the line in the cache already?
         bcc .have_slot          ; yes: overwrite its slot
@@ -365,18 +397,22 @@ cache_put
         sta cache_dirty,x
         rts
 
-; The same, for a line whose records are not written yet: it waits in
-; its slot.
+; Does:  The same as cache_put, for a line whose records are not written
+;        yet: it waits in its slot.
+; Wants: io_ptr = the image; rec_no = the line's first record.
+; Gives: X = its slot, marked as waiting; rec_ptr = the copy.
 cache_put_dirty
         jsr cache_put           ; into the cache
         lda #1                  ; to be written
         sta cache_dirty,x
         rts
 
-; Write the line waiting in slot X to its records, and ask the drive
-; whether that worked: if not, the line goes on waiting, and the carry
-; is set (with a message). X is changed; rec_no, rec_multi, io_ptr and
-; image_ptr are kept.
+; Does:  Writes the line waiting in a cache slot to its records, and asks
+;        the drive whether that worked: if not, the line goes on waiting.
+; Wants: X = the slot.
+; Gives: Carry clear if written; carry set (with a message, io_error set)
+;        if not. X is changed; rec_no, rec_multi, io_ptr and image_ptr
+;        are kept.
 !zone slot_write_back
 slot_write_back
         stx written_slot        ; (kept)
@@ -436,9 +472,11 @@ slot_write_back
         sta rec_no
         rts
 
-; Write every line waiting in the cache. With sync_may_stop set, stop
-; when a key is waiting. Returns with carry set if it stopped (A = 0) or
-; the drive refused a line (A = 1, with a message).
+; Does:  Writes every line waiting in the line cache. With sync_may_stop
+;        set, it stops when a key is waiting.
+; Wants: sync_may_stop.
+; Gives: Carry clear if all are written; carry set if it stopped (A = 0)
+;        or the drive refused a line (A = 1, with a message).
 !zone write_dirty_slots
 write_dirty_slots
         ldx cache_slots
@@ -470,9 +508,11 @@ write_dirty_slots
 ;======================================================================
 ; line access
 ;======================================================================
-; Point rec_ptr at the image of line line_no: LINE_BUF if it holds that
-; line, a cache slot (read from the disk on a miss), or an empty image
-; for a line that has no record yet.
+; Does:  Finds the image of a line: LINE_BUF if it holds that line, a
+;        cache slot (read from the disk on a miss), or an empty image for
+;        a line that has no record yet.
+; Wants: line_no = the line (from 0).
+; Gives: rec_ptr = the image.
 !zone line_ptr
 line_ptr
         jsr line_ptr_common     ; LINE_BUF or an empty line?
@@ -480,8 +520,11 @@ line_ptr
         jmp cache_get           ; no: the line, through the cache (and return)
 .done   rts                     ; (line_ptr_tmp ends here too)
 
-; The same, but a line that is not in the cache is read into TEMP_LINE
-; and the cache is left alone (for reading many lines once, as in yank).
+; Does:  The same as line_ptr, but a line that is not in the cache is
+;        read into TEMP_LINE and the cache is left alone (for reading many
+;        lines once, as in yank).
+; Wants: line_no = the line (from 0).
+; Gives: rec_ptr = the image (valid until the next line_ptr_tmp).
 line_ptr_tmp
         jsr line_ptr_common     ; LINE_BUF or an empty line?
         bcc .done               ; yes: rec_ptr is set (the rts above)
@@ -502,10 +545,11 @@ line_ptr_tmp
         sta rec_ptr+1
         jmp read_line_chain     ; read it (from the REU, or the disk; returning from there)
 
-; What line_ptr and line_ptr_tmp have in common. Returns with carry clear
-; and rec_ptr set if the line is in LINE_BUF or has no record yet;
-; otherwise with carry set and rec_no = its first record, which must be
-; read.
+; Does:  What line_ptr and line_ptr_tmp have in common: LINE_BUF, or the
+;        empty image of a line that has no record yet.
+; Wants: line_no = the line (from 0).
+; Gives: Carry clear and rec_ptr = the image if it is one of those; else
+;        carry set and rec_no (rec_multi) = the first record to read.
 line_ptr_common
         lda line_buf_valid
         beq .from_index         ; LINE_BUF holds no line
@@ -536,7 +580,9 @@ line_ptr_common
         sec                     ; report: the record must be read
         rts
 
-; A = the length of line line_no.
+; Does:  Tells a line's length.
+; Wants: line_no = the line.
+; Gives: A = its length; rec_ptr = its image.
 !zone line_len
 line_len
         jsr line_ptr            ; find the line's record
@@ -544,8 +590,11 @@ line_len
         lda (rec_ptr),y
         rts
 
-; A = the column of the first character that is not blank in the line
-; record at rec_ptr (the last column if all are blank, 0 if it is empty).
+; Does:  Finds the first character of a line that is not blank (a space
+;        or a shifted space).
+; Wants: rec_ptr = the line's image.
+; Gives: A = its column (the last column if all are blank, 0 if the line
+;        is empty).
 !zone first_non_blank
 first_non_blank
 .length = scratch3              ; the line's length
@@ -586,7 +635,10 @@ first_non_blank
 ; many each holds, and which must be written again (COUNT_DIRTY).
 ;======================================================================
 !zone index
-; Point entry_ptr at line line_no's entry in the index.
+
+; Does:  Finds a line's entry in the line index (two bytes per line).
+; Wants: line_no = the line.
+; Gives: entry_ptr = LINE_INDEX + 2 * line_no.
 index_entry_ptr
         lda line_no             ; LINE_INDEX + 2 * line_no
         asl
@@ -603,8 +655,10 @@ index_entry_ptr
         sta entry_ptr+1
         rts
 
-; rec_no = the first record of line line_no; rec_multi = LINE_MULTI if
-; it takes more than one record.
+; Does:  Looks up a line's first record in the line index.
+; Wants: line_no = the line.
+; Gives: rec_no = its first record (0: a new line with none yet);
+;        rec_multi = LINE_MULTI if it takes more than one record.
 get_line_rec
         jsr index_entry_ptr     ; find its entry
         ldy #0
@@ -620,8 +674,11 @@ get_line_rec
         sta rec_multi
         rts
 
-; Make rec_no (with rec_multi) the first record of line line_no, and mark
-; its index record.
+; Does:  Makes a record a line's first record in the line index, and marks
+;        the index record that holds the entry as to be written.
+; Wants: line_no = the line; rec_no and rec_multi.
+; Gives: The entry set; its index record marked (if the index has one
+;        yet).
 set_line_rec
         jsr index_entry_ptr     ; find its entry
         ldy #0
@@ -637,8 +694,11 @@ set_line_rec
 .no_record
         rts
 
-; Open line_count new, empty entries (record 0) at line line_no. Returns
-; with carry set if the file would have more than MAX_LINES lines.
+; Does:  Opens new, empty entries (record 0) in the line index, moving the
+;        entries after them up; the index records' counts follow.
+; Wants: line_no = where they go; line_count = how many; total_lines.
+; Gives: Carry clear and total_lines grown; carry set (nothing changed)
+;        if the file would have more than MAX_LINES lines.
 index_insert
 .new_total = byte_count         ; the line count afterwards
         clc
@@ -704,7 +764,11 @@ index_insert
 .full   sec                     ; report: too many lines
         rts
 
-; Remove line_count entries at line line_no.
+; Does:  Removes entries from the line index, moving the entries after
+;        them down; the index records' counts follow.
+; Wants: line_no = the first; line_count = how many (all within the
+;        file); total_lines.
+; Gives: total_lines less line_count.
 index_delete
         sec                     ; move the entries after them down:
         lda total_lines         ; (total_lines - line_no - line_count) * 2 bytes,
@@ -755,8 +819,10 @@ index_delete
 ; the index records' counts (INDEX_COUNTS), and memory moves (move_src,
 ; move_dst, move_len)
 ;======================================================================
-; Mark the index records that hold the entries of lines line_no to
-; line_no + line_count - 1 (line_no and line_count are kept).
+; Does:  Marks the index records that hold the entries of a run of lines
+;        as to be written.
+; Wants: line_no = the first line, line_count = how many.
+; Gives: Their records marked; line_no and line_count kept.
 !zone mark_range_dirty
 mark_range_dirty
         lda line_count
@@ -791,12 +857,15 @@ mark_range_dirty
         jmp .mark_next          ; (and see to it)
 .done   rts
 
-; find_page = the index record that holds line line_no, find_first = the
-; first line it holds. A line after the last (line_no = total_lines)
-; goes into the last record. Returns with carry set if the index has no
-; records. A search starts from the record found last time when that
-; one does not come after the line (find_valid), so going through the
-; lines in order is quick.
+; Does:  Finds the index record that holds a line's entry. A line after
+;        the last (line_no = total_lines) goes into the last record. A
+;        search starts from the record found last time when that one does
+;        not come after the line (find_valid), so going through the lines
+;        in order is quick.
+; Wants: line_no; find_valid, find_page, find_first (the last search).
+; Gives: Carry clear, find_page = the record (from 0), find_first = the
+;        first line it holds, find_end = the first line after it; carry
+;        set if the index has no records.
 !zone index_find
 index_find
         lda index_chain_len
@@ -863,14 +932,19 @@ index_find
         clc                     ; report: found
         rts
 
-; find_page one record on.
+; Does:  Moves find_page one index record on.
+; Wants: find_page.
+; Gives: find_page + 1.
 !zone found_steps
 found_next
         inc find_page
         bne .done               ; no carry into the high byte
         inc find_page+1
 .done   rts
-; find_page one record back.
+
+; Does:  Moves find_page one index record back.
+; Wants: find_page (not 0).
+; Gives: find_page - 1.
 found_back
         lda find_page
         bne .low_byte_only      ; no borrow from the high byte
@@ -878,7 +952,10 @@ found_back
 .low_byte_only
         dec find_page
         rts
-; chain_list = the index's chain list.
+
+; Does:  Picks the index's chain list for the chain list routines.
+; Wants: Nothing.
+; Gives: chain_list = INDEX_CHAIN_LIST.
 use_index_list
         lda #<INDEX_CHAIN_LIST
         sta chain_list
@@ -886,7 +963,9 @@ use_index_list
         sta chain_list+1
         rts
 
-; Point count_ptr at index record find_page's count.
+; Does:  Finds an index record's count in INDEX_COUNTS.
+; Wants: find_page = the record.
+; Gives: count_ptr = its count's place.
 !zone found_count
 found_count_ptr
         clc
@@ -897,7 +976,10 @@ found_count_ptr
         adc #>INDEX_COUNTS
         sta count_ptr+1
         rts
-; A = the lines index record find_page holds.
+
+; Does:  Tells how many lines an index record holds.
+; Wants: find_page = the record.
+; Gives: A = its lines (without the COUNT_DIRTY bit).
 found_count
         jsr found_count_ptr     ; find its count
         jsr hidden_ram_on       ; (the counts are under the I/O chips)
@@ -908,7 +990,11 @@ found_count
         txa
         and #COUNT_BITS
         rts
-; Index record find_page holds A lines now, and is to be written.
+
+; Does:  Sets how many lines an index record holds, and marks it to be
+;        written.
+; Wants: find_page = the record; A = its lines.
+; Gives: Its count set, with COUNT_DIRTY.
 set_found_count
         ora #COUNT_DIRTY
         tax
@@ -918,7 +1004,10 @@ set_found_count
         ldy #0
         sta (count_ptr),y
         jmp hidden_ram_off      ; (the KERNAL and I/O back; returning from there)
-; Mark index record find_page to be written.
+
+; Does:  Marks an index record to be written.
+; Wants: find_page = the record.
+; Gives: COUNT_DIRTY set in its count.
 mark_found_dirty
         jsr found_count_ptr     ; find its count
         jsr hidden_ram_on       ; (the counts are under the I/O chips)
@@ -927,13 +1016,16 @@ mark_found_dirty
         ora #COUNT_DIRTY
         sta (count_ptr),y
         jmp hidden_ram_off      ; (the KERNAL and I/O back; returning from there)
-; Lines line_no to line_no + line_count - 1 were put into the index (the
-; counts are still those from before): the record that holds line_no
-; holds them too. A record that would hold more than RECORD_ENTRIES is
-; split into records of RECORD_ENTRIES, with the last two sharing what
-; is left; the new records are added to the chain after it, with no
-; record number yet (sync takes them). When the chain's list has no
-; room for them, the index is packed first.
+
+; Does:  After lines were put into the index (the counts are still those
+;        from before): the record that holds line_no holds them too. A
+;        record that would hold more than RECORD_ENTRIES is split into
+;        records of RECORD_ENTRIES, with the last two sharing what is
+;        left; the new records are added to the chain after it, with no
+;        record number yet (sync takes them). When the chain's list has
+;        no room for them, the index is packed first.
+; Wants: line_no = the first new line, line_count = how many.
+; Gives: The counts up to date and marked; find_valid = 0.
 !zone counts_insert
 counts_insert
         lda line_count
@@ -1037,9 +1129,11 @@ counts_insert
         sta find_valid
         rts
 
-; list_gap = the records more than one that piece_left lines take when
-; split as counts_insert does (piece_left is over RECORD_ENTRIES): one
-; for every RECORD_ENTRIES past two records' worth, and one.
+; Does:  Works out how many records more than one a run of lines takes
+;        when split as counts_insert does: one for every RECORD_ENTRIES
+;        past two records' worth, and one.
+; Wants: piece_left = the lines (more than RECORD_ENTRIES).
+; Gives: list_gap = that number; find_end used up.
 pieces_needed
         lda #1                  ; the last two take one more
         sta list_gap
@@ -1071,8 +1165,10 @@ pieces_needed
 .counted
         rts
 
-; Mark the index record at find_page to be written, if there is one (a
-; record past the last is not).
+; Does:  Marks the index record at find_page to be written, if there is
+;        one (a place past the last is not).
+; Wants: find_page.
+; Gives: Its count marked COUNT_DIRTY, if it exists.
 mark_back_dirty
         lda find_page
         cmp index_chain_len
@@ -1082,11 +1178,13 @@ mark_back_dirty
         jmp mark_found_dirty    ; mark it (returning from there)
 .none   rts
 
-; Lines line_no to line_no + line_count - 1 leave the index (the counts
-; are still those from before): the records that held them hold fewer.
-; A record left with none is taken out of the chain and given back; then
-; a record is joined to its neighbour when the two hold no more than
-; RECORD_ENTRIES lines together.
+; Does:  After lines left the index (the counts are still those from
+;        before): the records that held them hold fewer. A record left
+;        with none is taken out of the chain and its record given back;
+;        then a record is joined to its neighbour when the two hold no
+;        more than RECORD_ENTRIES lines together.
+; Wants: line_no = the first line taken out, line_count = how many.
+; Gives: The counts up to date and marked; find_valid = 0.
 !zone counts_delete
 counts_delete
         lda line_count
@@ -1206,8 +1304,10 @@ counts_delete
         jsr found_next          ; and from the one after it
         jmp join_next           ; with the next ones (returning from there)
 
-; Mark the index record before find_page to be written, if there is one.
-; find_page is kept.
+; Does:  Marks the index record before find_page to be written, if there
+;        is one.
+; Wants: find_page.
+; Gives: That record marked; find_page kept.
 mark_before_dirty
         lda find_page
         ora find_page+1
@@ -1218,7 +1318,10 @@ mark_before_dirty
         bne .none               ; (no carry into the high byte)
         inc find_page+1
 .none   rts
-; One record back, if find_page is not the first.
+
+; Does:  Moves find_page one record back, unless it is the first.
+; Wants: find_page.
+; Gives: find_page - 1, or 0.
 mark_before_back
         lda find_page
         ora find_page+1
@@ -1226,10 +1329,13 @@ mark_before_back
         jsr found_back          ; (one back)
 .first  rts
 
-; Join index record find_page and the one after it when they hold no
-; more than RECORD_ENTRIES lines together, and then the joined one and
-; the one after that, as long as they fit. The joined records' records
-; are given back.
+; Does:  Joins an index record and the one after it when they hold no
+;        more than RECORD_ENTRIES lines together, and then the joined one
+;        and the one after that, as long as they fit. The joined records'
+;        records are given back.
+; Wants: find_page = the first record.
+; Gives: The records joined, the counts marked; find_page = the joined
+;        record.
 !zone join_next
 join_next
         clc                     ; is there a record after it?
@@ -1273,9 +1379,12 @@ join_next
         jmp join_next           ; and see whether the next fits too
 .done   rts
 
-; Open list_gap entries at place find_page of the index's lists: no
-; record number, no lines; the entries from there on (and the list's
-; closing 0) move up.
+; Does:  Opens entries at a place in the index's lists (the chain list
+;        and the counts): no record number, no lines; the entries from
+;        there on (and the list's closing 0) move up.
+; Wants: find_page = the place; list_gap = how many entries.
+; Gives: index_chain_len grown; index_holes = 1 (records without a
+;        number yet).
 !zone list_open
 list_open
         jsr list_tail_size      ; move_len = the chain entries from there on
@@ -1337,8 +1446,11 @@ list_open
         sta index_chain_len+1
         rts
 
-; Take list_gap entries out of the index's lists at place find_page: the
-; entries after them (and the list's closing 0) move down.
+; Does:  Takes entries out of the index's lists (the chain list and the
+;        counts): the entries after them (and the list's closing 0) move
+;        down.
+; Wants: find_page = the first; list_gap = how many.
+; Gives: index_chain_len less list_gap.
 list_close
         clc                     ; from the entry after the gap
         lda find_page
@@ -1400,7 +1512,9 @@ list_close
         sta index_chain_len+1
         rts
 
-; chain_ptr = INDEX_CHAIN + 2 * find_page: find_page's list entry.
+; Does:  Finds an index record's entry in the index's chain list.
+; Wants: find_page = the record.
+; Gives: chain_ptr = INDEX_CHAIN + 2 * find_page.
 list_chain_ptr
         lda find_page
         asl
@@ -1416,7 +1530,10 @@ list_chain_ptr
         adc #>INDEX_CHAIN
         sta chain_ptr+1
         rts
-; move_dst = move_src + 2 * list_gap.
+
+; Does:  Works out where a move of list entries goes, list_gap entries on.
+; Wants: move_src; list_gap.
+; Gives: move_dst = move_src + 2 * list_gap.
 gap_bytes
         lda list_gap
         asl
@@ -1432,7 +1549,11 @@ gap_bytes
         adc move_src+1
         sta move_dst+1
         rts
-; move_src = move_dst + 2 * list_gap.
+
+; Does:  Works out where a move of list entries comes from, list_gap
+;        entries on.
+; Wants: move_dst; list_gap.
+; Gives: move_src = move_dst + 2 * list_gap.
 gap_source
         lda list_gap
         asl
@@ -1448,8 +1569,11 @@ gap_source
         adc move_dst+1
         sta move_src+1
         rts
-; move_len = the bytes of the chain entries from find_page on, and the
-; list's closing 0: (length - find_page + 1) * 2.
+
+; Does:  Works out the bytes of the chain list's entries from a place on,
+;        with the list's closing 0.
+; Wants: find_page; index_chain_len.
+; Gives: move_len = (index_chain_len - find_page + 1) * 2.
 list_tail_size
         jsr list_counts_size    ; (length - find_page)
         inc move_len            ; and the closing 0
@@ -1459,7 +1583,10 @@ list_tail_size
         asl move_len
         rol move_len+1
         rts
-; move_len = the counts from find_page on: length - find_page.
+
+; Does:  Works out how many index counts there are from a place on.
+; Wants: find_page; index_chain_len.
+; Gives: move_len = index_chain_len - find_page.
 list_counts_size
         sec
         lda index_chain_len
@@ -1470,11 +1597,14 @@ list_counts_size
         sta move_len+1
         rts
 
-; When editing has left the index with more records than packed it
-; would need, by more than one in 2^PACK_SLACK_SHIFT, pack it, so that
-; the next open reads fewer (quitting does this). A few records more are
-; not worth it: packing writes every record from the first one that
-; changes on.
+; Does:  When editing has left the index with more records than it would
+;        need packed, by more than one in 2^PACK_SLACK_SHIFT, packs it, so
+;        that the next open reads fewer (quitting does this). A few
+;        records more are not worth it: packing writes every record from
+;        the first one that changes on.
+; Wants: total_lines, index_chain_len.
+; Gives: The index packed, or left; "packing the index..." while it
+;        works.
 !zone pack_if_loose
 pack_if_loose
         clc                     ; the records it would need packed: (lines +
@@ -1513,11 +1643,14 @@ pack_if_loose
         jmp index_pack          ; yes: pack it (returning from there)
 .done   rts
 
-; Pack the index: every record holds RECORD_ENTRIES lines, but the last
-; (total_lines in all). The records it no longer needs are given back;
-; those it needs more have no number yet (sync takes them). The records
-; from the first one whose lines change on are to be written; those
-; before it hold the same lines as before.
+; Does:  Packs the index: every record holds RECORD_ENTRIES lines, but the
+;        last (total_lines in all). The records it no longer needs are
+;        given back; those it needs more have no number yet (sync takes
+;        them). The records from the first one whose lines change on are
+;        to be written; those before it hold the same lines as before.
+; Wants: total_lines, the index's chain and counts.
+; Gives: The packed counts, marked from the first change on;
+;        index_chain_len = the records it needs; index_holes = 1.
 !zone index_pack
 index_pack
         clc                     ; the records it needs: (lines +
@@ -1605,9 +1738,10 @@ index_pack
         jmp set_found_count     ; (returning from there)
 .same   rts
 
-; dirty_rec = the record (from 0) that holds entry entry_number of the
-; free stack, or of a packed index: the entry divided by RECORD_ENTRIES.
-; entry_number is used up.
+; Does:  Works out which record holds an entry of the free stack, or of a
+;        packed index: the entry divided by RECORD_ENTRIES.
+; Wants: entry_number = the entry (from 0; it is used up).
+; Gives: dirty_rec = the record (from 0); A = the remainder.
 !zone index_rec_of_entry
 index_rec_of_entry
         lda #0                  ; the remainder
@@ -1631,7 +1765,10 @@ index_rec_of_entry
         sta dirty_rec+1
         rts
 
-; The free stack matches the disk: nothing of it to save.
+; Does:  Notes that the free stack matches the disk: nothing of it to
+;        save.
+; Wants: Nothing.
+; Gives: free_dirty = NOTHING_MOVED.
 clear_dirty
         lda #NOTHING_MOVED
         sta free_dirty
@@ -1643,9 +1780,10 @@ bit_masks
         !byte %00000001, %00000010, %00000100, %00001000
         !byte %00010000, %00100000, %01000000, %10000000
 
-; Copy move_len bytes from move_src to move_dst, first byte first (for
-; overlapping areas the destination must be lower). The pointers are
-; used up.
+; Does:  Copies bytes, the first byte first (for overlapping areas the
+;        destination must be lower).
+; Wants: move_src, move_dst, move_len = from, to, how many.
+; Gives: The bytes copied; move_src and move_dst used up.
 !zone move
 move_fwd
         ldy #0
@@ -1670,8 +1808,10 @@ move_fwd
         bne .byte               ; more bytes
 .done   rts
 
-; Copy move_len bytes from move_src to move_dst, last byte first (for
-; overlapping areas where the destination is higher).
+; Does:  Copies bytes, the last byte first (for overlapping areas where
+;        the destination is higher).
+; Wants: move_src, move_dst, move_len = from, to, how many.
+; Gives: The bytes copied; move_src and move_dst used up.
 !zone move_bwd
 move_bwd
         clc                     ; start from the ends: the last page first
@@ -1707,7 +1847,9 @@ move_bwd
         bne .page               ; more pages
 .done   rts
 
-; Clear move_len bytes from move_dst on.
+; Does:  Clears bytes to 0.
+; Wants: move_dst = the first, move_len = how many.
+; Gives: The bytes cleared; move_dst used up.
 !zone mem_zero
 mem_zero
         lda #0
@@ -1735,7 +1877,10 @@ mem_zero
 ; (FREE_STACK, free_count entries); new ones come from high_water up.
 ;======================================================================
 !zone record_allocation
-; Point entry_ptr at the free stack's next place: FREE_STACK + 2 * free_count.
+
+; Does:  Finds the free stack's next place.
+; Wants: free_count.
+; Gives: entry_ptr = FREE_STACK + 2 * free_count.
 free_entry_ptr
         lda free_count
         asl
@@ -1752,8 +1897,11 @@ free_entry_ptr
         sta entry_ptr+1
         rts
 
-; rec_no = a record: one given back earlier, else a new one. Returns
-; with carry set if the REL file is full.
+; Does:  Takes a record: one given back earlier (from the free stack),
+;        else a new one from the high-water mark.
+; Wants: free_count, high_water.
+; Gives: Carry clear and rec_no = the record; carry set if the REL file
+;        is full. free_dirty follows the free stack's changes.
 rec_alloc
         lda free_count
         ora free_count+1
@@ -1798,7 +1946,10 @@ rec_alloc
 .full   sec                     ; report: the REL file is full
         rts
 
-; Give record rec_no back for later use (dropped if the free stack is full).
+; Does:  Gives a record back for later use, onto the free stack (dropped
+;        if the free stack is full).
+; Wants: rec_no = the record (0: none, nothing happens).
+; Gives: free_count one more; free_dirty follows the change.
 rec_free
         lda rec_no
         ora rec_no+1
@@ -1839,10 +1990,13 @@ rec_free
 ; page_no is a record's place in its chain (from 0).
 ;======================================================================
 !zone chain_lists
-; Point chain_ptr at the entry before record page_no's in the list:
-; then (chain_ptr),ENTRY_BEFORE is the record before it (0: none),
-; (chain_ptr),ENTRY_THIS the record itself and (chain_ptr),ENTRY_AFTER
-; the record after it (0: none).
+
+; Does:  Finds a record's entry in a chain list: then (chain_ptr),
+;        ENTRY_BEFORE is the record before it (0: none), ENTRY_THIS the
+;        record itself and ENTRY_AFTER the record after it (0: none).
+; Wants: chain_list = the list (at its leading 0); page_no = the record's
+;        place in the chain (from 0).
+; Gives: chain_ptr = chain_list + 2 * page_no.
 chain_entry_ptr
         lda page_no             ; chain_list + 2 * page_no
         asl
@@ -1859,7 +2013,9 @@ chain_entry_ptr
         sta chain_ptr+1
         rts
 
-; rec_no = record page_no of the chain.
+; Does:  Looks up a record of a chain.
+; Wants: chain_list; page_no = its place (from 0).
+; Gives: rec_no = the record.
 chain_get
         jsr chain_entry_ptr     ; find its entry
         jsr hidden_ram_on       ; (the list is in the RAM under the KERNAL)
@@ -1871,7 +2027,9 @@ chain_get
         sta rec_no+1
         jmp hidden_ram_off      ; (the KERNAL back; returning from there)
 
-; End the list before record page_no: its entry becomes 0.
+; Does:  Ends a chain list before a record: its entry becomes 0.
+; Wants: chain_list; page_no = the record's place.
+; Gives: The list ends there.
 chain_cut
         jsr chain_entry_ptr     ; find its entry
         lda #0
@@ -1881,7 +2039,9 @@ chain_cut
         sta (chain_ptr),y
         rts
 
-; Make rec_no record page_no of the chain, its last (a 0 after it).
+; Does:  Makes a record the last of a chain (a 0 after it).
+; Wants: chain_list; page_no = its place; rec_no = the record.
+; Gives: The list entry set.
 chain_append
         jsr chain_entry_ptr     ; find its entry
         ldy #ENTRY_THIS
@@ -1897,10 +2057,12 @@ chain_append
         sta (chain_ptr),y
         rts
 
-; Make chain X (CHAIN_INDEX or CHAIN_FREE: its length is chain_lengths,X)
-; one record longer: a record from rec_alloc goes after its last.
-; page_no = that record's place. Returns with carry set if the REL file
-; is full.
+; Does:  Makes a chain one record longer: a record from rec_alloc goes
+;        after its last.
+; Wants: X = the chain (CHAIN_INDEX or CHAIN_FREE: its length is
+;        chain_lengths,X); chain_list = its list.
+; Gives: Carry clear, rec_no = the record and page_no = its place, the
+;        length one more; carry set if the REL file is full.
 chain_lengthen
         jsr rec_alloc           ; a record
         bcs .not_lengthened     ; none: the REL file is full
@@ -1917,8 +2079,10 @@ chain_lengthen
 .not_lengthened
         rts
 
-; Make chain X one record shorter: its last record is given back to
-; the free stack. page_no = the place that record had.
+; Does:  Makes a chain one record shorter: its last record is given back
+;        to the free stack.
+; Wants: X = the chain (CHAIN_INDEX or CHAIN_FREE); chain_list = its list.
+; Gives: page_no = the place that record had; its length one less.
 chain_shorten
         lda chain_lengths,x     ; one record fewer
         bne .low_byte_only      ; only the low byte changes
@@ -1933,8 +2097,11 @@ chain_shorten
         jsr chain_cut           ; the list ends before it
         jmp rec_free            ; and it is given back (returning from there)
 
-; Both chains empty: their lists hold their leading 0s and their closing
-; 0s only.
+; Does:  Empties both chains (the index's and the free stack's): their
+;        lists hold their leading 0s and closing 0s only.
+; Wants: Nothing.
+; Gives: index_chain_len = free_chain_len = 0; find_valid = 0,
+;        index_holes = 0.
 chains_reset
         lda #0
         ldx #2*ENTRY_SIZE-1
@@ -1957,9 +2124,10 @@ chains_reset
 ; line's record before it and after it (0: none). In memory a line is a
 ; line image: flags, length, text, and the list of its records.
 ;======================================================================
-; Read the line whose first record is rec_no into the line image at
-; image_ptr: the text of every record of its chain, its flags, its
-; length and its chain list. rec_no is kept.
+; Does:  Reads a line into a line image: the text of every record of its
+;        chain, its flags, its length and its chain list.
+; Wants: rec_no = the line's first record; image_ptr = the image.
+; Gives: The image filled in; rec_no kept; raw_record used.
 !zone read_line_chain
 read_line_chain
         lda rec_no              ; keep rec_no
@@ -2049,10 +2217,13 @@ read_line_chain
         sta rec_no
         rts
 
-; Write the line image at image_ptr to the cache file as a chain of
-; records: line_chain_assign, then line_chain_write. Returns with carry
-; set, and a message, if the REL file is full (then nothing is written,
-; and the chain list is as it was).
+; Does:  Writes a line image to the cache file as a chain of records:
+;        line_chain_assign, then line_chain_write.
+; Wants: image_ptr = the image; A = 1 to use its records again, 0 for
+;        new ones (see line_chain_assign).
+; Gives: rec_no = its first record, rec_multi; carry set, and a message,
+;        if the REL file is full (then nothing is written, and the chain
+;        list is as it was).
 !zone write_line_chain
 write_line_chain
         jsr line_chain_assign   ; the records it takes
@@ -2060,8 +2231,10 @@ write_line_chain
         jmp line_chain_write    ; write them (returning from there)
 .done   rts
 
-; piece_count = how many records the line image at image_ptr takes: its
-; length / PIECE_TEXT, rounded up, and at least 1.
+; Does:  Works out how many records a line image takes: its length /
+;        PIECE_TEXT, rounded up, and at least 1.
+; Wants: image_ptr = the image.
+; Gives: piece_count = that number (also in X).
 !zone count_pieces
 count_pieces
         ldy #IMAGE_LEN
@@ -2077,13 +2250,14 @@ count_pieces
         stx piece_count
         rts
 
-; Give the line image at image_ptr the records it takes, in its chain
-; list. With A = 1 the records in the list are used again (more are
-; taken, or the ones left over are given back); with A = 0 the line gets
-; new records. Nothing is written yet. Then rec_no = its first record,
-; and rec_multi = LINE_MULTI if it has more than one. Returns with carry
-; set, and a message, if the REL file is full (then the chain list is as
-; it was).
+; Does:  Gives a line image the records it takes, in its chain list.
+;        Nothing is written yet.
+; Wants: image_ptr = the image; A = 1 to use the records in its list
+;        again (more are taken, the ones left over are given back), A = 0
+;        for new records.
+; Gives: Carry clear, rec_no = its first record and rec_multi =
+;        LINE_MULTI if it has more than one; carry set, and a message, if
+;        the REL file is full (then the chain list is as it was).
 !zone line_chain_assign
 line_chain_assign
         sta chain_reuse
@@ -2183,9 +2357,10 @@ line_chain_assign
         sta (image_ptr),y
         rts
 
-; rec_no = the line's first record (in the chain list of the line image
-; at image_ptr), rec_multi = LINE_MULTI if it takes more than one record
-; (piece_count). The carry is cleared.
+; Does:  Looks up a line image's first record.
+; Wants: image_ptr = the image; piece_count = its records.
+; Gives: rec_no = its first record, rec_multi = LINE_MULTI if it has more
+;        than one; carry clear.
 first_of_chain
         lda #0
         sta piece_no
@@ -2199,10 +2374,13 @@ first_of_chain
         clc                     ; report: done
         rts
 
-; Write the line image at image_ptr to the records in its chain list,
-; one after another; a record past the end of the file on disk is
-; checked (see check_new_record). Then rec_no = its first record, and
-; rec_multi = LINE_MULTI if it has more than one.
+; Does:  Writes a line image to the records in its chain list, one after
+;        another; a record past the end of the file on disk is checked
+;        (see check_new_record).
+; Wants: image_ptr = the image, its chain list filled in (see
+;        line_chain_assign).
+; Gives: rec_no = its first record, rec_multi; carry clear (a failed
+;        check sets io_error and the message).
 !zone line_chain_write
 line_chain_write
         jsr count_pieces        ; how many records
@@ -2304,8 +2482,9 @@ line_chain_write
 .all_written
         jmp first_of_chain      ; rec_no and rec_multi (returning from there)
 
-; rec_no = the entry for piece piece_no in the chain list of the line
-; image at image_ptr.
+; Does:  Looks up one record of a line image's chain list.
+; Wants: image_ptr = the image; piece_no = the piece (from 0).
+; Gives: rec_no = its record (0: none); Y changed.
 chain_list_entry
         lda piece_no
         asl
@@ -2318,11 +2497,13 @@ chain_list_entry
         sta rec_no+1
         rts
 
-; After record rec_no was written: if it lies past the end of the file
-; on disk, ask the drive whether it managed (unless it went to the REU,
-; which checks it when it reaches the disk); if it did, the file on disk
-; now reaches past it. Returns with carry set, and a message, if it did
-; not.
+; Does:  After a record was written: if it lies past the end of the file
+;        on disk, asks the drive whether it managed (unless it went to the
+;        REU, which checks it when it reaches the disk); if it did, the
+;        file on disk now reaches past it.
+; Wants: rec_no = the record; disk_high_water.
+; Gives: Carry clear if written (disk_high_water moved on if need be);
+;        carry set, and a message, if not.
 !zone check_new_record
 check_new_record
         lda rec_no              ; is it past the end of the file on disk?
@@ -2344,10 +2525,12 @@ check_new_record
 .fine   clc                     ; report: written
 .done   rts
 
-; Give back every record of the line whose first record is rec_no
-; (rec_multi: it has more than one). A line that takes one record needs
-; no reading; for a longer one, the chain list comes from the cache, or
-; else the chain is followed on the disk. rec_no is used up.
+; Does:  Gives back every record of a line. A line that takes one record
+;        needs no reading; for a longer one, the chain list comes from the
+;        cache, or else the chain is followed on the disk. Its cache slot
+;        is freed (a waiting write is dropped).
+; Wants: rec_no = the line's first record (0: none); rec_multi.
+; Gives: The records on the free stack; rec_no used up.
 !zone free_line_records
 free_line_records
         lda rec_no
@@ -2423,8 +2606,12 @@ free_line_records
 ;======================================================================
 ; the current line buffer (LINE_BUF holds line line_buf_line)
 ;======================================================================
-; Load line line_no into LINE_BUF (the line held before is written back
-; first if it changed).
+; Does:  Loads a line into LINE_BUF, the line buffer that editing
+;        changes (the line held before is written back first if it
+;        changed).
+; Wants: line_no = the line.
+; Gives: LINE_BUF = its image; line_buf_line = line_no, line_buf_valid =
+;        1, line_buf_dirty = 0.
 !zone line_buf_load
 line_buf_load
         lda line_no             ; keep the line number while line_buf_commit runs
@@ -2466,9 +2653,14 @@ line_buf_load
         sta line_buf_dirty
         rts
 
-; Write LINE_BUF back if it changed. The line's records are used again,
-; unless undo still needs them: then the line gets new ones (copy on
-; write). A new line, which has no record yet, is always written.
+; Does:  Writes LINE_BUF back if it changed. The line's records are used
+;        again, unless undo still needs them: then the line gets new ones
+;        (copy on write). A new line, which has no record yet, is always
+;        written.
+; Wants: line_buf_valid, line_buf_line, line_buf_dirty.
+; Gives: The line stored (with an REU at once, else waiting in the
+;        cache), its index entry up to date; line_buf_dirty = 0. A full
+;        REL file leaves the message.
 !zone line_buf_commit
 line_buf_commit
         lda line_buf_valid
@@ -2538,10 +2730,12 @@ line_buf_commit
         sta line_buf_dirty
 .done   rts
 
-; Give the line image at image_ptr its records (A as for
-; line_chain_assign) and write it: with an REU at once (into the REU),
-; without one later, from the cache (see cache_line). Returns as
-; line_chain_assign does.
+; Does:  Gives a line image its records and writes it: with an REU at once
+;        (into the REU), without one later, from the cache (see
+;        cache_line).
+; Wants: image_ptr = the image; A as for line_chain_assign.
+; Gives: As line_chain_assign: rec_no, rec_multi; carry set and a message
+;        if the REL file is full.
 !zone store_line
 store_line
         ldx reu_on
@@ -2549,18 +2743,21 @@ store_line
         jmp write_line_chain    ; into the REU now (returning from there)
 .later  jmp line_chain_assign   ; its records only (returning from there)
 
-; Put the line image at io_ptr into the cache, as the line whose first
-; record is rec_no, after store_line: without an REU it waits there to
-; be written.
+; Does:  Puts a line image into the line cache after store_line: without
+;        an REU it waits there to be written.
+; Wants: io_ptr = the image; rec_no = its first record.
+; Gives: X = its slot; rec_ptr = the copy.
 cache_line
         lda reu_on
         beq .waits              ; no REU: it waits in the cache
         jmp cache_put           ; written already (returning from there)
 .waits  jmp cache_put_dirty     ; (returning from there)
 
-; Returns with carry set if record rec_no is the first record of a line
-; held by the undo list (the old lines of the last change), so that line's
-; records must not be overwritten.
+; Does:  Tells whether a record is the first record of a line held by the
+;        undo list (the old lines of the last change), so that the line's
+;        records must not be overwritten.
+; Wants: rec_no = the record; undo_valid, undo_old, UNDO_LIST.
+; Gives: Carry set if it is protected, else clear.
 !zone rec_protected
 rec_protected
 .undo_entry = screen_ptr        ; (shared pointer) the undo entry being compared
@@ -2621,10 +2818,14 @@ rec_protected
 ; UNDO_LIST and their records are never overwritten while the undo is
 ; possible, so 'u' just swaps the entries back (and again for redo).
 ;======================================================================
-; Begin a change of line_count lines at line line_no (both are kept): the
-; line being edited is written back, the previous change can no longer
-; be undone, and the old entries of these lines are kept for undo
-; (unless there are more than UNDO_MAX of them).
+; Does:  Begins a change of a run of lines: the line being edited is
+;        written back, the previous change can no longer be undone, and
+;        the old index entries of these lines are kept in UNDO_LIST for
+;        undo (unless there are more than UNDO_MAX of them).
+; Wants: line_no = the first line, line_count = how many; total_lines,
+;        cursor_line, cursor_col (kept for undo).
+; Gives: undo_valid, undo_line, undo_old and the rest of the undo state;
+;        modified, did_change = 1. line_no and line_count are kept.
 !zone change_begin
 change_begin
         lda line_no
@@ -2697,9 +2898,11 @@ change_begin
         sta line_count+1
         rts
 
-; Finish a change: write back the line being edited, and work out how
-; many lines replaced the old ones (undo_new). If those are more than
-; UNDO_MAX, the change cannot be undone after all.
+; Does:  Finishes a change: writes back the line being edited, and works
+;        out how many lines replaced the old ones. If those are more than
+;        UNDO_MAX, the change cannot be undone after all.
+; Wants: The undo state change_begin set; total_lines now.
+; Gives: undo_new; undo dropped if it is too big.
 !zone change_end
 change_end
         jsr line_buf_commit     ; write back the line being edited
@@ -2727,8 +2930,10 @@ change_end
         jsr undo_commit         ; too many lines: no undo
 .done   rts
 
-; Drop the undo information, giving back the records of the old lines
-; that the text no longer uses.
+; Does:  Drops the undo information, giving back the records of the old
+;        lines that the text no longer uses.
+; Wants: undo_valid, UNDO_LIST, undo_old, undo_line, undo_new.
+; Gives: undo_valid = 0; the records given back.
 !zone undo_commit
 undo_commit
         lda undo_valid
@@ -2786,9 +2991,11 @@ undo_commit
         jmp .next_entry         ; look at the next one
 .done   rts
 
-; Returns with carry set if record rec_no is the first record of one of
-; the new lines [undo_line, undo_line+undo_new) (or is record 0, which is
-; never given back).
+; Does:  Tells whether a record is the first record of one of the lines
+;        the last change made ([undo_line, undo_line+undo_new)), or is
+;        record 0, which is never given back.
+; Wants: rec_no = the record; undo_line, undo_new.
+; Gives: Carry set if it is used, else clear; line_no, entry_ptr changed.
 !zone in_new_range
 in_new_range
 .left = byte_count              ; (shared counter) entries still to compare
@@ -2838,9 +3045,12 @@ in_new_range
 .used   sec                     ; report: used
         rts
 
-; Undo (or redo) the last change: swap the lines in the text with the
-; ones kept in UNDO_LIST. Returns with carry set if the file would have
-; too many lines.
+; Does:  Undoes (or redoes) the last change: swaps the lines in the text
+;        with the ones kept in UNDO_LIST, growing or shrinking the index
+;        as needed, and swaps undo_old and undo_new for the way back.
+; Wants: A valid undo state (undo_valid).
+; Gives: Carry clear when done, the index records concerned marked; carry
+;        set (nothing changed) if the file would have too many lines.
 !zone undo_swap
 undo_swap
 .undo_entry = screen_ptr        ; (shared pointer) the undo entry being swapped
@@ -3066,7 +3276,10 @@ undo_swap
         clc                     ; report: done
         rts
 
-; Something is about to change: note it.
+; Does:  Notes that the text is about to change (the cache's header is
+;        marked not clean just before the first record reaches the disk).
+; Wants: Nothing.
+; Gives: modified = need_sync = 1; sync_failed = drain_failed = 0.
 !zone mark_change
 mark_change
         lda #1
@@ -3082,7 +3295,10 @@ mark_change
 ; yank register (YANK_BUF, in the RAM under the KERNAL ROM)
 ;======================================================================
 !zone yank
-; Empty the yank register.
+
+; Does:  Empties the yank register.
+; Wants: Nothing.
+; Gives: yank_used = yank_count = 0, yank_type = 0.
 yank_reset
         lda #0
         sta yank_used
@@ -3092,8 +3308,11 @@ yank_reset
         sta yank_type
         rts
 
-; Add the line record at rec_ptr to the yank register. Returns with
-; carry set if it does not fit.
+; Does:  Adds a line image's flags, length and text to the yank register
+;        (YANK_BUF, in the RAM under the KERNAL ROM).
+; Wants: rec_ptr = the line's image; yank_used.
+; Gives: Carry clear and yank_used, yank_count grown; carry set if it
+;        does not fit.
 yank_rec
 .size      = scratch3           ; the record's size: length + flags and length bytes
 .new_used  = byte_count         ; the space used afterwards
@@ -3142,8 +3361,12 @@ yank_rec
         sec                     ; report: it does not fit
         rts
 
-; Yank lines range_first to range_last (linewise). Returns with carry set
-; if they do not fit (the register is then empty).
+; Does:  Yanks a run of lines (linewise), reading them without disturbing
+;        the line cache.
+; Wants: range_first, range_last = the first and the last line.
+; Gives: Carry clear and the register holding them (yank_type =
+;        YANK_LINES); carry set, a message and an empty register if they
+;        do not fit.
 !zone yank_lines
 yank_lines
         jsr yank_reset          ; start with an empty register
@@ -3182,8 +3405,11 @@ yank_lines
         sec                     ; report: too big
         rts
 
-; Yank the characters char_start to char_end (not included) of the
-; current line (characterwise).
+; Does:  Yanks characters of the current line (characterwise).
+; Wants: LINE_BUF; char_start = the first, char_end = the one after the
+;        last.
+; Gives: The register holding them; yank_count = how many, yank_type =
+;        YANK_CHARS.
 !zone yank_chars
 yank_chars
         jsr yank_reset          ; start with an empty register

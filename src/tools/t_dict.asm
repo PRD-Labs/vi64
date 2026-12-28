@@ -82,10 +82,13 @@ DICT_INPUT_MAX  = 27            ; the longest place typed after "dictionary: "
 STAGE_SIZE      = 256           ; bytes gathered before they go to the REU together
 
 ;---------------------------------------------------------------- start / end
-; Get the dictionary routines going (after start_up): their variables
-; and the program's own (up to program_vars_end) 0, the RAM under the
-; BASIC ROM in use, an REU looked for, and the dictionary's place taken
-; from the RAM under the KERNAL.
+; Does:  Gets the dictionary routines going (after start_up): their
+;        variables and the program's own (up to program_vars_end) 0, the
+;        RAM under the BASIC ROM in use, an REU looked for, and the
+;        dictionary's place taken from the RAM under the KERNAL.
+; Wants: start_up done.
+; Gives: BASIC's ROM switched out; reu_present; dict_known and the place
+;        (see place_load).
 !zone dict_start
 dict_start
         lda #<dict_vars         ; clear the variables, from their start
@@ -114,16 +117,20 @@ dict_start
         jsr reu_look            ; is there an REU?
         jmp place_load          ; the dictionary's place (returning from there)
 
-; Before going back to BASIC: BASIC's ROM back in place.
+; Does:  Before going back to BASIC: BASIC's ROM back in place.
+; Wants: Nothing.
+; Gives: CPU_PORT = MEMORY_NORMAL.
 dict_end
         lda #MEMORY_NORMAL
         sta CPU_PORT
         rts
 
 ;---------------------------------------------------------------- the place
-; Take the dictionary's place from the RAM under the KERNAL: if it is
-; there (its magic and sum are right), dict_known = 1 and dict_device,
-; dict_prefix_len and dict_prefix hold it.
+; Does:  Takes the dictionary's place from the RAM under the KERNAL
+;        (DICT_PLACE), where an earlier run kept it.
+; Wants: Nothing.
+; Gives: dict_known = 1 and dict_device, dict_prefix_len, dict_prefix if
+;        it is there (its magic and sum are right), else dict_known = 0.
 !zone place_load
 place_load
 .sum = scratch_e                ; the sum of the bytes so far
@@ -169,7 +176,11 @@ place_load
 .unknown
         rts
 
-; Keep the dictionary's place in the RAM under the KERNAL.
+; Does:  Keeps the dictionary's place in the RAM under the KERNAL
+;        (DICT_PLACE), with a magic and a sum, for the next run of SPELL
+;        or DICT.
+; Wants: dict_device, dict_prefix_len, dict_prefix.
+; Gives: The block written.
 !zone place_save
 place_save
         ldx #PLACE_MAGIC_LEN-1
@@ -206,7 +217,10 @@ place_save
         cli
         rts
 
-; A = the sum of the bytes of place_block before its check byte.
+; Does:  Works out the sum of the bytes of place_block before its check
+;        byte (the carries are dropped).
+; Wants: place_block.
+; Gives: A = the sum.
 !zone place_sum
 place_sum
         lda #0
@@ -218,9 +232,13 @@ place_sum
         bpl .add                ; until all are added
         rts
 
-; Ask for the dictionary's place: the one kept is offered, and RETURN
-; takes it. "#10 //dict/:", "3:", "#9" ... An empty line means the
-; drive the program was loaded from. The back-arrow quits the program.
+; Does:  Asks for the dictionary's place: the one kept is offered, and
+;        RETURN takes it ("#10 //dict/:", "3:", "#9" ...). An empty line
+;        means the drive the program was loaded from. A disk command is
+;        carried out and it asks again. The back-arrow quits the program.
+; Wants: dict_known and the place kept; device.
+; Gives: dict_device, dict_prefix_len, dict_prefix (and kept, see
+;        place_save).
 !zone ask_dict_place
 ask_dict_place
 .digit = scratch_e
@@ -313,10 +331,13 @@ ask_dict_place
         sta device
         jmp place_save          ; and keep it in the RAM under the KERNAL (returning)
 
-; A place typed without the ':' that ends it gets one, since here a
-; name means nothing: "3//path/dict/" and "3//path/dict" become
-; "3//path/dict/:", "3" becomes "3:" (after "#n" too). A line with a ':'
-; already, or a word without '/' (most likely a slip), is left as it is.
+; Does:  Gives a place typed without the ":" that ends it one, since here
+;        a name means nothing: "3//path/dict/" and "3//path/dict" become
+;        "3//path/dict/:", "3" becomes "3:" (after "#n" too). A line with
+;        a ":" already, or a word without "/" (most likely a slip), is
+;        left as it is. Blanks at the end are dropped.
+; Wants: input_buf/input_len = the line.
+; Gives: input_buf/input_len.
 !zone complete_place
 complete_place
 .start = scratch_e              ; where the place starts in the line
@@ -383,17 +404,22 @@ complete_place
         jmp input_add           ; (returning from there)
 .done   rts
 
-; Add A to the typed line (for a line offered to the user).
+; Does:  Adds a character to the typed line (for a line offered to the
+;        user).
+; Wants: A = the character.
+; Gives: input_buf/input_len with it added. Y is changed.
 input_add
         ldy input_len
         sta input_buf,y
         inc input_len
         rts
 
-; Make the dictionary's place the second place (parts_place), with a
-; command channel: the whole file's (15) if it is on the same drive,
-; else its own (14). Returns with carry set, after a message, if no
-; drive answers.
+; Does:  Makes the dictionary's place the second place (parts_place),
+;        with a command channel: the whole file's (15) if it is on the
+;        same drive, else its own (14).
+; Wants: dict_device, dict_prefix_len, dict_prefix; file_place.
+; Gives: Carry clear and parts_place set; carry set, after a message, if
+;        no drive answers.
 !zone use_dict_place
 use_dict_place
         lda dict_device
@@ -423,16 +449,19 @@ use_dict_place
         clc                     ; report: ready
 .done   rts
 
-; Make the dictionary's place the current place.
+; Does:  Makes the dictionary's place the current place.
+; Wants: parts_place (see use_dict_place).
+; Gives: As select_place.
 select_dict
         ldx #1
         jmp select_place        ; (returning from there)
 
 ;---------------------------------------------------------------- letters on disk
-; Read the dictionary's directory: which letters have a file (A to Z,
-; SEQ), and their sizes in blocks (letter_exists, letter_blocks_low and
-; _high). Returns with carry set, after the drive's message, if the
-; directory cannot be read.
+; Does:  Reads the dictionary's directory: which letters have a file (A
+;        to Z, SEQ), and their sizes in blocks.
+; Wants: The dictionary's place current.
+; Gives: letter_exists, letter_blocks_low, letter_blocks_high; carry set,
+;        after the drive's message, if the directory cannot be read.
 !zone read_letter_files
 read_letter_files
 .link_low       = scratch_word  ; first byte of a line's link
@@ -517,8 +546,10 @@ read_letter_files
 .done   clc                     ; report: read
         rts
 
-; Look at one directory line in dir_line, '"a"  seq': is it a letter's
-; file? Then it is noted with its size (entry_blocks).
+; Does:  Looks at one directory line ('"a"  seq'): if it is a letter's
+;        file, notes it with its size.
+; Wants: dir_line/dir_line_len; entry_blocks = the line's size.
+; Gives: letter_exists and the letter's blocks set.
 !zone note_letter_file
 note_letter_file
         ldx #0
@@ -567,7 +598,9 @@ note_letter_file
         sta letter_blocks_high,y
 .done   rts
 
-; Add the name of the file of letter letter_no to dos_text.
+; Does:  Adds the name of a letter's file ("a" to "z") to dos_text.
+; Wants: letter_no (0 to 25).
+; Gives: The name added.
 add_letter_name
         lda letter_no
         clc
@@ -575,8 +608,10 @@ add_letter_name
         jmp dos_text_add        ; (returning from there)
 
 ;---------------------------------------------------------------- the REU
-; Is there an REU? Only an REU keeps what is written to its address
-; registers. Sets reu_present.
+; Does:  Looks for an REU: only an REU keeps what is written to its
+;        address registers.
+; Wants: Nothing.
+; Gives: reu_present = 1 if there is one, else 0.
 !zone reu_look
 reu_look
         ldx #REU_TEST_PATTERN
@@ -601,8 +636,10 @@ reu_look
 .kept_done
         rts
 
-; Copy dma_length bytes between the C64 (dma_c64) and the REU
-; (dma_reu, 3 bytes): A = REU_STASH or REU_FETCH.
+; Does:  Copies bytes between the C64 and the REU.
+; Wants: A = REU_STASH or REU_FETCH; dma_c64, dma_reu (3 bytes),
+;        dma_length.
+; Gives: The bytes moved when it returns. X is changed.
 !zone reu_transfer
 reu_transfer
         ldx dma_c64
@@ -624,8 +661,10 @@ reu_transfer
         sta REU_COMMAND         ; go
         rts
 
-; How many 64K banks has the REU (at most REU_BANKS_USED)? reu_banks =
-; that. Each bank's byte 0 is written: only for a cache set up afresh.
+; Does:  Counts the REU's 64K banks (at most REU_BANKS_USED). Each bank's
+;        byte 0 is written: only for a cache set up afresh.
+; Wants: An REU.
+; Gives: reu_banks.
 !zone reu_count_banks
 reu_count_banks
         lda #0                  ; transfers of one byte: dma_byte, to and
@@ -668,9 +707,11 @@ reu_count_banks
         sty reu_banks
         rts
 
-; Get the REU's dictionary cache ready for the dictionary's place:
-; reu_cache_on = 1 if it can be used. A cache of this place that vi64
-; has not written over is kept; otherwise an empty one is set up.
+; Does:  Gets the REU's dictionary cache ready for the dictionary's place.
+;        A cache of this place that vi64 has not written over is kept;
+;        otherwise an empty one is set up.
+; Wants: reu_present; the dictionary's place.
+; Gives: reu_cache_on = 1 if it can be used; reu_dir = its directory.
 !zone reu_cache_start
 reu_cache_start
         lda #0
@@ -790,7 +831,9 @@ reu_cache_start
         sta reu_cache_on
         rts
 
-; Write the cache's directory to the REU (bank 0, page 1).
+; Does:  Writes the cache's directory to the REU (bank 0, page 1).
+; Wants: reu_dir.
+; Gives: The directory in the REU.
 reu_dir_save
         jsr dma_bank0_page      ; bank 0, page 1, from reu_dir
         lda #REU_DIR_PAGE
@@ -798,8 +841,9 @@ reu_dir_save
         lda #REU_STASH
         jmp reu_transfer        ; write it (returning from there)
 
-; A transfer of a whole page between reu_dir and bank 0 (dma_reu+1 is
-; set by the caller).
+; Does:  Sets up a transfer of a whole page between reu_dir and bank 0.
+; Wants: Nothing (the caller sets dma_reu+1, the page).
+; Gives: dma_c64 = reu_dir, dma_reu = bank 0, dma_length = 256.
 dma_bank0_page
         lda #<reu_dir
         sta dma_c64
@@ -813,7 +857,9 @@ dma_bank0_page
         sta dma_length+1
         rts
 
-; X = where the entry of letter letter_no is in reu_dir.
+; Does:  Finds a letter's entry in the cache's directory.
+; Wants: letter_no.
+; Gives: X = RDIR_LETTERS + 7 * letter_no (its place in reu_dir).
 !zone letter_entry
 letter_entry
         lda letter_no           ; RDIR_LETTERS + 7 * letter: 8 times it,
@@ -827,7 +873,10 @@ letter_entry
         tax
         rts
 
-; The REU no longer holds letter letter_no (its copy is out of date).
+; Does:  Notes that the REU no longer holds a letter (its copy is out of
+;        date), and writes the directory.
+; Wants: letter_no; reu_cache_on.
+; Gives: The letter's entry not valid.
 forget_letter
         lda reu_cache_on
         beq .done               ; no cache
@@ -837,9 +886,12 @@ forget_letter
         jmp reu_dir_save        ; write the directory (returning from there)
 .done   rts
 
-; After read_letter_files: forget the REU's copy of any letter whose file
-; has changed size (or come or gone) since it was copied: a copy of S
-; bytes is right if the file has blocks B with (B-1)*254 < S <= B*254.
+; Does:  After read_letter_files: forgets the REU's copy of any letter
+;        whose file has changed size (or come or gone) since it was
+;        copied: a copy of S bytes is right if the file has blocks B with
+;        (B-1)*254 < S <= B*254.
+; Wants: reu_cache_on, reu_dir; letter_exists and the letters' blocks.
+; Gives: reu_dir up to date (written if it changed).
 !zone check_cached_letters
 check_cached_letters
 .size        = scratch_long     ; the letter's bytes
@@ -937,10 +989,12 @@ check_cached_letters
 .done   rts
 
 ;---------------------------------------------------------------- reading a letter
-; Get ready to read the words of letter letter_no: from the REU if it
-; holds them, else from the letter's file (and then they are copied to
-; the REU on the way, if there is room). Returns with carry set, after
-; the drive's message, if the file cannot be opened.
+; Does:  Gets ready to read the words of a letter: from the REU if it
+;        holds them, else from the letter's file (copied to the REU on the
+;        way, if there is room).
+; Wants: letter_no; the dictionary's place current; letter_exists.
+; Gives: letter_source (SOURCE_REU, SOURCE_DISK or SOURCE_NONE); carry
+;        set, after the drive's message, if the file cannot be opened.
 !zone letter_open
 letter_open
         lda #SOURCE_NONE
@@ -993,9 +1047,11 @@ letter_open
         clc                     ; report: ready
         rts
 
-; Start copying letter letter_no to the REU (if there is a cache), at the
-; cache's next free place: cache_chunk copies each part, letter_close
-; notes the letter in the cache's directory.
+; Does:  Starts copying a letter to the REU (if there is a cache), at the
+;        cache's next free place: cache_chunk copies each part,
+;        letter_close notes the letter in the cache's directory.
+; Wants: letter_no; reu_cache_on, reu_dir.
+; Gives: caching = 1, cache_start = cache_pos = the place.
 !zone start_caching
 start_caching
         lda reu_cache_on
@@ -1014,9 +1070,12 @@ start_caching
 .no_cache
         rts
 
-; Read up to read_max bytes of the letter's words to dst_ptr (which is
-; kept): read_count = how many came; 0 at the end of the letter. A read
-; error ends the program with the drive's message.
+; Does:  Reads the next bytes of the letter's words, from the REU or its
+;        file (copying them to the REU on the way). A read error ends the
+;        program with the drive's message.
+; Wants: The letter open (letter_open); dst_ptr = where they go (kept);
+;        read_max = the most bytes.
+; Gives: read_count = how many came; 0 at the end of the letter.
 !zone letter_read
 letter_read
         lda #0
@@ -1142,9 +1201,12 @@ letter_read
         jsr select_dict         ; (the drive whose status to read)
         jmp report_read_error   ; say so, and quit
 
-; Copy read_count bytes from dst_ptr to the REU at cache_pos, if they
-; fit; if they do not, the letter is not copied after all, and the cache
-; is emptied when the letter is closed, to make room for the next ones.
+; Does:  Copies the bytes just read to the REU at cache_pos, if they fit;
+;        if they do not, the letter is not copied after all, and the cache
+;        is emptied when the letter is closed, to make room for the next
+;        ones.
+; Wants: dst_ptr, read_count; cache_pos, reu_dir.
+; Gives: cache_pos moved on, or caching = 0 and a full cache noted.
 !zone cache_chunk
 cache_chunk
         clc                     ; would they reach the REU's last bank?
@@ -1192,10 +1254,12 @@ cache_chunk
         inc cache_pos+2
 .done   rts
 
-; The letter has been read (or the reading stops): close its file. If
-; all of it was copied to the REU, the cache's directory says so. If the
-; REU ran out of room, the cache is emptied (every letter is read from
-; the disk again, and copied, the next time).
+; Does:  Ends the reading of a letter: closes its file. If all of it was
+;        copied to the REU, the cache's directory says so. If the REU ran
+;        out of room, the cache is emptied (every letter is read from the
+;        disk again, and copied, the next time).
+; Wants: letter_source, letter_ended, caching.
+; Gives: The file closed; reu_dir up to date.
 !zone letter_close
 letter_close
         lda letter_source
@@ -1248,8 +1312,10 @@ letter_close
         jsr empty_cache         ; no letter is in the REU any more
 .done   rts
 
-; Empty the REU's dictionary cache: no letter in it, the next one goes
-; to the start (bank 0, page 2).
+; Does:  Empties the REU's dictionary cache: no letter in it, the next one
+;        goes to the start (bank 0, page 2).
+; Wants: reu_dir.
+; Gives: reu_dir emptied (and written).
 !zone empty_cache
 empty_cache
         lda #0
@@ -1271,8 +1337,11 @@ empty_cache
         jmp reu_dir_save        ; write the directory (returning from there)
 
 ;---------------------------------------------------------------- characters
-; Is A a letter (small, or a capital of either kind)? Returns with carry
-; clear and A = the small letter if it is; carry set (A kept) if not.
+; Does:  Tells whether a character is a letter (small, or a capital of
+;        either kind) and makes it small.
+; Wants: A = the character.
+; Gives: Carry clear and A = the small letter if it is one; carry set (A
+;        kept) if not.
 !zone fold_letter
 fold_letter
         cmp #PET_LETTER_A
@@ -1298,7 +1367,9 @@ fold_letter
         sec                     ; report: not a letter
         rts
 
-; Is A a digit? Carry clear if it is.
+; Does:  Tells whether a character is a digit.
+; Wants: A = the character.
+; Gives: Carry clear if it is 0 to 9, set if not. A is kept.
 !zone is_digit
 is_digit
         cmp #PET_ZERO
@@ -1309,10 +1380,12 @@ is_digit
         sec                     ; report: not a digit
         rts
 
-; Check the typed line as a word: letters and apostrophes, starting with
-; a letter, at most WORD_MAX. It goes to word_buf/word_len in small
-; letters. Returns with carry set if it is not a word (m_not_a_word says
-; what a word is).
+; Does:  Checks the typed line as a word: letters and apostrophes,
+;        starting with a letter, at most WORD_MAX (blanks before it do not
+;        count).
+; Wants: input_buf/input_len.
+; Gives: Carry clear and word_buf/word_len = the word in small letters;
+;        carry set if it is not a word (m_not_a_word says what a word is).
 !zone typed_word
 typed_word
         ldx #0
@@ -1350,7 +1423,9 @@ typed_word
         rts
 
 ;---------------------------------------------------------------- screen
-; screen_ptr = the start of screen row A.
+; Does:  Finds where a screen row starts.
+; Wants: A = the row.
+; Gives: screen_ptr. X is changed.
 !zone screen_row
 screen_row
         tax
@@ -1371,8 +1446,10 @@ screen_row
         bne .next_row           ; (always taken) the next row
 .done   rts
 
-; Show X bytes from src_ptr at screen_ptr, as screen codes; with
-; reverse_on = SCREEN_REVERSE they show reversed.
+; Does:  Shows bytes straight on the screen, as screen codes.
+; Wants: X = how many; src_ptr = the bytes; screen_ptr = where;
+;        reverse_on = SCREEN_REVERSE to show them reversed, else 0.
+; Gives: The bytes on the screen.
 !zone show_bytes
 show_bytes
         stx show_count
@@ -1389,7 +1466,9 @@ show_bytes
         bne .next_byte          ; the next (always taken)
 .done   rts
 
-; Fill screen rows A to X with blanks.
+; Does:  Fills screen rows with blanks.
+; Wants: A = the first row, X = the last.
+; Gives: The rows blank; screen_ptr changed.
 !zone clear_rows
 clear_rows
         stx last_row
@@ -1411,14 +1490,17 @@ clear_rows
         bne .next_row           ; the next row (always taken)
 .done   rts
 
-; Put the cursor at row X, column Y.
+; Does:  Puts the cursor at a place on the screen.
+; Wants: X = the row, Y = the column.
+; Gives: The cursor there.
 cursor_to
         clc                     ; (set, not read)
         jmp KERNAL_PLOT         ; ROM: move the cursor (and return from there)
 
-; Turn the PETSCII code in A into the screen code that shows it, as
-; vi64 shows it; control codes are shown as reversed characters. (X and
-; Y are kept.)
+; Does:  Turns a PETSCII code into the screen code that shows it, as vi64
+;        shows it; control codes are shown as reversed characters.
+; Wants: A = the PETSCII code.
+; Gives: A = the screen code. X and Y are kept.
 !zone petscii_to_screen
 petscii_to_screen
         cmp #PET_FIRST_VISIBLE

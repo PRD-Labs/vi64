@@ -68,8 +68,14 @@ COLOURS         = 16
 cell_ptr        = screen_ptr    ; (shared pointer) the row's screen codes
 colour_ptr      = heap_ptr      ; (shared pointer) the row's colour memory
 
-; Read a screen dump (the screen in_option says): with its first byte the
-; whole of it is in the input buffer.
+; Does:  The reader for screen dumps (C64, VIC-20, PET or C128 80
+;        columns): with its first byte the whole dump is in the input
+;        buffer. Each row is a line, without the blanks at its end; blank
+;        rows count only if text follows; reversed characters are given
+;        with RVS ON and RVS OFF, and colours (if the dump has colour
+;        memory) with colour codes when they change.
+; Wants: The source open (in_byte); in_option (the screen).
+; Gives: The text emitted as PETSCII.
 !zone screen_reader
 screen_reader
         jsr in_byte             ; the first byte, and the rest with it
@@ -137,7 +143,9 @@ screen_reader
         bne .next_row           ; more rows
         rts                     ; (blank rows at the bottom are dropped)
 
-; RETURNs for the blank rows counted.
+; Does:  Emits a RETURN for each blank row counted.
+; Wants: rd_pending.
+; Gives: rd_pending = 0.
 !zone pending_rows
 pending_rows
         ; one after another
@@ -150,9 +158,13 @@ pending_rows
         jmp .next_row           ; the next
 .done   rts
 
-; The screen's size, and from the size of the dump where its screen codes
-; (cell_ptr) and colour memory (colour_ptr; rd_colours) are. A dump
-; shorter than the screen gets blanks after it.
+; Does:  Works out the screen's size, and from the size of the dump where
+;        its screen codes and colour memory are (after a load address or
+;        not; with colour memory or not). A dump shorter than the screen
+;        gets blanks after it.
+; Wants: in_option; the dump in the input buffer (in_end).
+; Gives: rd_machine, rd_cols, rd_rows; cell_ptr; colour_ptr and
+;        rd_colours (0: no colour memory).
 !zone dump_layout
 dump_layout
 .size   = rd_work               ; 2: the bytes after a load address
@@ -247,7 +259,10 @@ dump_layout
         jmp fill_screen         ; blanks after the dump (and return from there)
 .done   rts
 
-; colour_ptr: Y (SIZE_...) bytes after the screen codes start.
+; Does:  Sets colour_ptr a number of bytes after the start of the screen
+;        codes.
+; Wants: Y = which of the sizes (SIZE_...); cell_ptr; rd_sizes.
+; Gives: colour_ptr.
 colour_after
         tya
         clc
@@ -262,8 +277,10 @@ colour_after
         sta colour_ptr+1
         rts
 
-; Blanks after a dump that is shorter than the screen, up to its end
-; (the input buffer has room for them).
+; Does:  Puts blanks after a dump that is shorter than the screen, up to
+;        its end (the input buffer has room for them).
+; Wants: cell_ptr, rd_body (the dump's screen codes), the screen's size.
+; Gives: The rest of the screen blank; colour_ptr used.
 !zone fill_screen
 fill_screen
 .left   = rd_work               ; 2: blanks still to put there
@@ -299,8 +316,10 @@ fill_screen
         bne .blank              ; more to put
         rts
 
-; rd_end: the row's characters up to its last that is not a blank (0
-; when it is all blanks).
+; Does:  Finds the row's last character that is not a blank.
+; Wants: cell_ptr = the row; rd_cols.
+; Gives: rd_end = the characters up to it (0 when it is all blanks); Z
+;        set if so.
 !zone row_end
 row_end ldy rd_cols
         ; from the end of the row back to a character that is not a blank
@@ -314,8 +333,10 @@ row_end ldy rd_cols
 .done   sty rd_end
         rts
 
-; The screen code of the character in column Y of the row (Y is kept),
-; with bit 7 set if it is reversed (on the VDC also by its attribute).
+; Does:  Gives the screen code of a character in the row, with bit 7 set
+;        if it is reversed (on the VDC also by its attribute).
+; Wants: Y = the column; cell_ptr, colour_ptr; rd_machine, rd_colours.
+; Gives: A = the code. Y is kept.
 !zone cell_code
 cell_code
         lda rd_machine
@@ -332,8 +353,10 @@ cell_code
 .code   lda (cell_ptr),y
         rts
 
-; If there is colour memory and the character in rd_code (column rd_col)
-; is not a blank: its colour code, when the colour is not the one before.
+; Does:  Emits the colour code of a character, if there is colour memory,
+;        it is not a blank and its colour is not the one before.
+; Wants: rd_code, rd_col; colour_ptr, rd_colours; rd_current.
+; Gives: The colour code emitted if need be; rd_current.
 !zone colour_change
 colour_change
         lda rd_colours
@@ -357,7 +380,9 @@ colour_change
         jmp emit                ; its code (and return from there)
 .done   rts
 
-; A screen code (0-127) -> PETSCII (as SpeedScript's INTOAS).
+; Does:  Turns a screen code into PETSCII (as SpeedScript's INTOAS does).
+; Wants: A = the screen code (0-127).
+; Gives: A = the PETSCII code.
 !zone screen_to_pet
 screen_to_pet
 .code   = rd_work               ; the screen code
@@ -419,7 +444,11 @@ PET_CURSOR_LEFT = $9d
 row_ptr         = word_ptr      ; (shared pointer) the row's screen codes
 attr_ptr        = window_ptr    ; (shared pointer) the row's colour memory
 
-; The start of a dump: an empty screen, its text colour the usual one.
+; Does:  The start of a dump: an empty screen, its text colour the usual
+;        one.
+; Wants: out_option (the screen, colours or not).
+; Gives: wr_machine, wr_cols, wr_rows, wr_default; the screen cleared,
+;        the cursor at HOME.
 screen_start
         lda out_option
         and #SCREEN_MACHINE
@@ -436,7 +465,12 @@ screen_start
         sta out_rvs
         jmp clear_screen        ; (and return from there)
 
-; Print a PETSCII character on the screen.
+; Does:  The writer for screen dumps: prints a PETSCII character on the
+;        screen, as the C64 does: RETURN (and SHIFT+RETURN), RVS ON and
+;        OFF, the colours, the cursor keys, HOME and CLR; other controls do
+;        nothing. Text that runs below the screen ends the program.
+; Wants: A = the character; the cursor (wr_row, wr_col, row_ptr).
+; Gives: The screen changed; the cursor moved.
 !zone screen_writer
 screen_writer
         cmp #PET_RETURN
@@ -568,8 +602,10 @@ screen_writer
         jsr print               ; say so
         jmp quit                ; and leave (conv.tmp is deleted)
 
-; Down a row (the cursor can be one below the screen, where nothing can
-; be printed).
+; Does:  Moves the cursor down a row (it can be one below the screen,
+;        where nothing can be printed).
+; Wants: wr_row, wr_rows.
+; Gives: wr_row, row_ptr, attr_ptr.
 !zone row_down
 row_down
         lda wr_row
@@ -579,7 +615,10 @@ row_down
         jmp set_row             ; (and return from there)
 .done   rts
 
-; Blanks all over the screen in the usual colour; then HOME.
+; Does:  Puts blanks all over the screen in the usual colour; then HOME
+;        (it goes on into home).
+; Wants: wr_default; the screen's size.
+; Gives: The screen cleared; the cursor at HOME.
 !zone clear_screen
 clear_screen
 .left   = wr_count              ; 2: characters still to clear
@@ -616,11 +655,20 @@ clear_screen
         ora .left+1
         bne .blank              ; more to clear
         ; then HOME
+
+; Does:  Puts the cursor at HOME (it goes on into set_row).
+; Wants: Nothing.
+; Gives: wr_row = wr_col = 0, wr_wrapped = 0; row_ptr, attr_ptr.
 home    lda #0
         sta wr_row
         sta wr_col
         sta wr_wrapped
         ; and the row's place in the screen
+
+; Does:  Works out where the cursor's row is in the screen and in colour
+;        memory.
+; Wants: wr_row, wr_cols.
+; Gives: row_ptr, attr_ptr.
 set_row lda #<SCREEN_BUF
         sta row_ptr
         lda #>SCREEN_BUF
@@ -648,8 +696,10 @@ set_row lda #<SCREEN_BUF
         sta attr_ptr+1
         rts
 
-; The end of a dump: the load address, the screen codes and, if asked
-; for, colour memory.
+; Does:  The end of a dump: writes the load address, the screen codes
+;        and, if asked for, colour memory.
+; Wants: wr_machine; out_option; the screen in SCREEN_BUF.
+; Gives: The dump written.
 !zone screen_end
 screen_end
         lda #SCREEN_ADDRESS_LOW
@@ -668,7 +718,9 @@ screen_end
         jmp out_cells           ; colour memory (and return from there)
 .done   rts
 
-; Write a screen's worth of bytes from the address in A/X.
+; Does:  Writes a screen's worth of bytes.
+; Wants: A/X = their address (low/high); wr_machine.
+; Gives: The bytes written (see out_byte).
 !zone out_cells
 out_cells
 .left   = wr_count              ; 2: bytes still to write
@@ -697,8 +749,10 @@ out_cells
         bne .next_byte          ; more to write
         rts
 
-; A PETSCII code from norm_pet ($20-$7f, $a0-$fe) -> its screen code (as
-; SpeedScript's ASTOIN): bit 7 to bit 6, and the low 6 bits.
+; Does:  Turns a PETSCII code into its screen code (as SpeedScript's ASTOIN
+;        does): bit 7 to bit 6, and the low 6 bits.
+; Wants: A = a code from norm_pet ($20-$7f, $a0-$fe).
+; Gives: A = the screen code.
 !zone pet_to_screen
 pet_to_screen
         sta wr_work
@@ -710,8 +764,10 @@ pet_to_screen
         ora wr_work+1
         rts
 
-; The usual code of a PETSCII character: $60-$7f are $c0-$df again,
-; $e0-$fe are $a0-$be, and pi ($ff) is $de.
+; Does:  Gives a PETSCII character's usual code: $60-$7f are $c0-$df
+;        again, $e0-$fe are $a0-$be, and pi ($ff) is $de.
+; Wants: A = the character.
+; Gives: A = its usual code.
 !zone norm_pet
 norm_pet
         cmp #PET_GRAPHIC_RANGE

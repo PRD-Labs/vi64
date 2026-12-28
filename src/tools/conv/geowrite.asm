@@ -73,9 +73,12 @@ PET_LETTER_U    = $55           ; "U1": read a block
         !word emit, program_vars_end ; made for this CONV
         jmp geowrite_reader     ; read all of the source
 
-; Read a geoWrite document: a CVT file, or a real document (a GEOS VLIR
-; file, whose data a drive gives as its record index). The text of each
-; page record, from the first, is turned into PETSCII by page_byte.
+; Does:  The reader for geoWrite: a CVT file, or a real document (a GEOS
+;        VLIR file, whose data a drive gives as its record index). The
+;        text of each page record, from the first, is turned into PETSCII
+;        by page_byte. Anything else ends the program with a message.
+; Wants: The source open (in_byte).
+; Gives: The text emitted as PETSCII.
 !zone geowrite_reader
 geowrite_reader
         jsr read_block_data     ; the first 254 bytes
@@ -96,15 +99,18 @@ geowrite_reader
 .not_geowrite
         jmp not_geowrite        ; say so, and leave
 
-; Say that the source is no geoWrite document, and leave.
+; Does:  Says that the source is no geoWrite document, and leaves.
+; Wants: Nothing.
+; Gives: Does not return (conv.tmp is deleted).
 not_geowrite
         ldx #<m_not_geowrite
         ldy #>m_not_geowrite
         jsr print               ; "not a geowrite document or cvt file."
         jmp quit                ; and leave
 
-; Read the next 254 bytes of the source into BLOCK_BUF. Returns with
-; carry set if the file ends first.
+; Does:  Reads the next 254 bytes of the source into BLOCK_BUF.
+; Wants: The source open (in_byte).
+; Gives: BLOCK_BUF; carry set if the file ends first.
 !zone read_block_data
 read_block_data
         lda #0
@@ -122,9 +128,12 @@ read_block_data
         clc                     ; report: read
 .done   rts
 
-; A CVT file: the directory entry (with the signature) is in BLOCK_BUF;
-; then come the INFO block, the record table and the records, each
-; padded to whole blocks.
+; Does:  Reads a CVT file: the directory entry (with the signature) is in
+;        BLOCK_BUF; then come the INFO block (it must be a geoWrite
+;        document's), the record table and the records, each padded to
+;        whole blocks.
+; Wants: BLOCK_BUF = the first block; the source open.
+; Gives: The pages' text emitted as PETSCII.
 !zone read_cvt_document
 read_cvt_document
         lda BLOCK_BUF+CVT_STRUCTURE_AT
@@ -192,7 +201,9 @@ read_cvt_document
 .not_geowrite
         jmp not_geowrite        ; say so, and leave
 
-; Copy BLOCK_BUF's 254 bytes to TABLE_BUF.
+; Does:  Copies BLOCK_BUF's 254 bytes to TABLE_BUF.
+; Wants: BLOCK_BUF.
+; Gives: TABLE_BUF.
 !zone keep_table
 keep_table
         ldx #BLOCK_DATA-1
@@ -205,9 +216,12 @@ keep_table
         bne .copy_byte          ; down to byte 0
         rts
 
-; A real document: BLOCK_BUF holds its record index (track and sector of
-; each record). Each page record is a chain of blocks, read with "U1"
-; through a buffer channel from the source's partition.
+; Does:  Reads a real document: BLOCK_BUF holds its record index (track
+;        and sector of each record). Each page record is a chain of
+;        blocks, read with "U1" through a buffer channel from the source's
+;        partition.
+; Wants: BLOCK_BUF = the record index; the source's place.
+; Gives: The pages' text emitted as PETSCII.
 !zone read_real_document
 read_real_document
         jsr keep_table          ; keep the index
@@ -291,8 +305,11 @@ read_real_document
         jsr print               ; say so
         jmp quit                ; and leave
 
-; The partition a block read goes to: the number at the start of the
-; source's prefix ("3:", "3//dir/:"), or 0 (the current one).
+; Does:  Works out the partition a block read goes to: the number at the
+;        start of the source's prefix ("3:", "3//dir/:"), or 0 (the
+;        current one).
+; Wants: in_place's prefix.
+; Gives: partition.
 !zone find_partition
 find_partition
 .digit  = rd_work               ; the digit being added
@@ -320,9 +337,11 @@ find_partition
         bne .next_char          ; on to the next character
 .done   rts
 
-; Read block chain_track/chain_sector of the source's partition into
-; BLOCK_BUF: "U1:6 partition track sector", then 256 bytes from the
-; buffer channel. A drive error ends the program, with its message.
+; Does:  Reads a block of the source's partition into BLOCK_BUF: "U1:6
+;        partition track sector", then 256 bytes from the buffer channel.
+;        A drive error ends the program, with its message.
+; Wants: chain_track, chain_sector; partition; the buffer channel open.
+; Gives: BLOCK_BUF = the block (its link first).
 !zone read_block
 read_block
 .place  = rd_work               ; the byte of the block being read
@@ -376,8 +395,9 @@ read_block
         jsr print               ; the drive is gone
         jmp quit                ; leave
 
-; Add A (0 to 255) to the text for the drive, in decimal, without leading
-; zeros.
+; Does:  Adds a number to dos_text, in decimal, without leading zeros.
+; Wants: A = the number (0 to 255).
+; Gives: The digits added.
 !zone dos_text_add_number
 dos_text_add_number
 .value  = rd_work+1             ; what is left of the number
@@ -423,7 +443,9 @@ dos_text_add_number
 tens_powers
         !byte 100, 10           ; the powers of ten before the ones
 
-; A page record begins.
+; Does:  Notes that a page record begins.
+; Wants: Nothing.
+; Gives: page_first = 1, skip_count = 0.
 page_starts
         lda #1
         sta page_first          ; its first byte is next
@@ -431,10 +453,12 @@ page_starts
         sta skip_count          ; no escape is being skipped
         rts
 
-; One byte of a page record's data (in A): escapes are skipped (a ruler,
-; a font, a picture; and geoWrite 1's page header and escapes), RETURN
-; ends a line, a page break ends one that has text, TAB goes to the next
-; tab stop, and ASCII is turned into PETSCII.
+; Does:  Takes one byte of a page record's data: escapes are skipped (a
+;        ruler, a font, a picture; and geoWrite 1's page header and
+;        escapes), RETURN ends a line, a page break ends one that has text,
+;        TAB goes to the next tab stop, and ASCII is turned into PETSCII.
+; Wants: A = the byte; page_first, skip_count.
+; Gives: What it stands for emitted.
 !zone page_byte
 page_byte
         ldx skip_count
@@ -529,10 +553,14 @@ module_end = rd_work+5
         jmp geowrite_start      ; the start of the file (each pass)
         jmp geowrite_end        ; its end
 
-; Write a CVT file of a geoWrite document. The first pass only measures
-; the pages (page_sizes, page_count); the second writes the CVT file's
-; first three blocks (the directory entry and signature, the INFO block,
-; the record table), then the pages, each padded to whole blocks.
+; Does:  The start of a CVT file of a geoWrite document. The first pass
+;        only measures the pages (page_sizes, page_count); the second
+;        writes the CVT file's first three blocks (the directory entry and
+;        signature, the INFO block, the record table), then the pages, each
+;        padded to whole blocks.
+; Wants: counting; in the second pass, page_sizes and page_count;
+;        out_name.
+; Gives: The head written (second pass); the page state reset.
 !zone geowrite_start
 geowrite_start
         lda #0                  ; no page yet, at a block's start
@@ -610,9 +638,10 @@ geowrite_start
         sta page_index
         rts
 
-; The blocks page X takes in the CVT file, and its last block's last
-; byte (bytes used + 1, as a block's link holds it). Returns A = blocks,
-; Y = the last byte.
+; Does:  Works out the blocks a page takes in the CVT file, and its last
+;        block's last byte (bytes used + 1, as a block's link holds it).
+; Wants: X = the page; page_sizes.
+; Gives: A = the blocks, Y = the last byte.
 !zone page_blocks
 page_blocks
         txa
@@ -647,8 +676,10 @@ page_blocks
         lda blocks_counted
         rts
 
-; The document's size: 2 blocks (the index and the INFO block) and the
-; pages'.
+; Does:  Works out the document's size: 2 blocks (the index and the INFO
+;        block) and the pages'.
+; Wants: page_count, page_sizes.
+; Gives: doc_blocks.
 !zone count_doc_blocks
 count_doc_blocks
 .page   = wr_work               ; the page being counted
@@ -673,8 +704,10 @@ count_doc_blocks
         jmp .next_page          ; the next page
 .done   rts
 
-; The document's name for GEOS, in geo_name: the target's name in
-; ASCII, without ".cvt" at its end, padded with $a0 to 16 characters.
+; Does:  Makes the document's name for GEOS: the target's name in ASCII,
+;        without ".cvt" at its end, padded with $a0 to 16 characters.
+; Wants: out_name, out_name_len.
+; Gives: geo_name, geo_name_len.
 !zone make_geos_name
 make_geos_name
         lda #0
@@ -725,7 +758,10 @@ make_geos_name
         bne .pad_char           ; (always taken) the next
 .done   rts
 
-; Write one PETSCII character (in A) into the document's pages.
+; Does:  The writer for geoWrite: puts a PETSCII character into the
+;        document's pages (what ASCII lacks is dropped).
+; Wants: A = the character.
+; Gives: See geo_text and geo_return.
 !zone geowrite_writer
 geowrite_writer
         cmp #PET_RETURN
@@ -735,8 +771,10 @@ geowrite_writer
         bne geo_text            ; a character in ASCII
         rts                     ; none: dropped
 
-; A character of text (ASCII in A): a new page when the page is full;
-; every 70 characters count as a line.
+; Does:  Puts a character of text into the page: a new page when the page
+;        is full; every 70 characters count as a line.
+; Wants: A = the character in ASCII; the page state.
+; Gives: It written (see geo_put).
 !zone geo_text
 geo_text
         sta wr_byte
@@ -762,7 +800,10 @@ geo_text
         inc page_lines
 .done   rts
 
-; RETURN: the line ends, and the page with it when it has its lines.
+; Does:  RETURN: the line ends, and the page with it when it has its
+;        lines.
+; Wants: The page state.
+; Gives: The RETURN written; maybe a new page.
 !zone geo_return
 geo_return
         lda page_open
@@ -783,7 +824,9 @@ geo_return
         jmp geo_close_page      ; the page has its lines (and return)
 .done   rts
 
-; Has the page GEO_TEXT_MAX bytes of text? Returns with carry set if so.
+; Does:  Tells whether the page has GEO_TEXT_MAX bytes of text.
+; Wants: page_len.
+; Gives: Carry set if it has, else clear.
 page_full
         lda page_len
         cmp #<GEO_TEXT_MAX
@@ -791,13 +834,19 @@ page_full
         sbc #>GEO_TEXT_MAX
         rts
 
-; Write a byte (A) of a page, counting it.
+; Does:  Writes a byte of a page, counting it (it goes on into
+;        count_block_pos).
+; Wants: A = the byte.
+; Gives: It written; page_len one more.
 !zone geo_put
 geo_put jsr out_byte            ; write it
         inc page_len
         bne count_block_pos     ; no carry into the high byte
         inc page_len+1          ; (and on into count_block_pos)
-; Count a byte of the pages in the current block of the CVT file.
+
+; Does:  Counts a byte of the pages in the current block of the CVT file.
+; Wants: block_pos.
+; Gives: block_pos one more (0 again at a new block).
 count_block_pos
         inc block_pos
         lda block_pos
@@ -807,8 +856,10 @@ count_block_pos
         sta block_pos
 .done   rts
 
-; Start a page: its ruler and font come first. More than 61 pages: the
-; text is too long for geoWrite, and the program ends.
+; Does:  Starts a page: its ruler and font come first. More than 61 pages:
+;        the text is too long for geoWrite, and the program ends.
+; Wants: page_index.
+; Gives: page_open = 1; the page's head written.
 !zone geo_new_page
 geo_new_page
         lda page_index
@@ -838,8 +889,10 @@ geo_new_page
         bne .header_byte        ; more to write
         rts
 
-; End the page: in the first pass its size is kept; in the second, zeros
-; fill its last block.
+; Does:  Ends the page: in the first pass its size is kept; in the second,
+;        zeros fill its last block.
+; Wants: page_open; counting; page_len.
+; Gives: page_open = 0; page_sizes (first pass); page_index one more.
 !zone geo_close_page
 geo_close_page
         lda page_open
@@ -869,8 +922,10 @@ geo_close_page
 .next   inc page_index
 .done   rts
 
-; The end of the document: the last page ends (an empty document gets one
-; page). In the first pass, the pages are counted.
+; Does:  The end of the document: the last page ends (an empty document
+;        gets one page). In the first pass, the pages are counted.
+; Wants: The page state; counting.
+; Gives: page_count (first pass).
 !zone geowrite_end
 geowrite_end
         jsr geo_close_page      ; the last page ends

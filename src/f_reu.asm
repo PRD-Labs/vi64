@@ -59,7 +59,12 @@ reu_code_magic !pet "reu1"      ; the main program checks this to see that the R
 REU_MAGIC_LEN = 4
 
 ;----------------------------------------------------------------------
-; The jump table the main program calls through (only when reu_on).
+; Does:  The jump table through which the main program calls the REU code
+;        (only when reu_on): each entry jumps to the routine of the same
+;        name without "_via_table". Without an REU this code's place is
+;        cache, so the main program never calls into it directly.
+; Wants: As the routine each entry jumps to.
+; Gives: As the routine each entry jumps to.
 reu_detect_via_table    jmp reu_detect ; how big is the REU?
 reu_init_via_table      jmp reu_init ; set it up
 drain_all_via_table     jmp drain_all ; everything to the disk
@@ -72,10 +77,12 @@ reu_idle_via_table      jmp reu_idle ; disk work while no keys come
 reu_header_via_table    jmp reu_header ; "reu n" for the header
 
 ;----------------------------------------------------------------------
-; Move memory between the C64 and the REU: A = REU_STASH (C64 to REU)
-; or REU_FETCH (REU to C64); dma_c64_address, dma_reu_address (3
-; bytes: the third is the bank) and dma_length say what; dma_fixed =
-; REU_FIX_C64_ADDRESS makes it a fill with one C64 byte. X is changed.
+; Does:  Moves memory between the C64 and the REU.
+; Wants: A = REU_STASH (C64 to REU) or REU_FETCH (REU to C64);
+;        dma_c64_address, dma_reu_address (3 bytes: the third is the
+;        bank), dma_length; dma_fixed = REU_FIX_C64_ADDRESS makes it a
+;        fill with one C64 byte (else 0).
+; Gives: The bytes moved when it returns. X is changed.
 !zone reu_transfer
 reu_transfer
         ldx dma_c64_address
@@ -98,8 +105,12 @@ reu_transfer
         rts
 
 ;----------------------------------------------------------------------
-; Is there an REU, and how big? reu_half_banks = half its size in 64K
-; banks (a power of two), or 0 if there is none, or it has under 128K.
+; Does:  Finds out whether there is an REU, and how big it is: each bank's
+;        number is written into its byte 0, the highest bank first (banks
+;        that are not there wrap round to lower ones), then read back.
+; Wants: Nothing.
+; Gives: reu_half_banks = half its size in 64K banks, rounded down to a
+;        power of two; 0 if there is none, or it has under 128K.
 !zone reu_detect
 reu_detect
 .half_banks = scratch4          ; half the banks found
@@ -183,8 +194,12 @@ reu_detect
         rts
 
 ;----------------------------------------------------------------------
-; Set up the REU once its size is known: the masks and sizes, an empty
-; queue, every slot free.
+; Does:  Sets the REU up once its size is known: the masks and sizes, an
+;        empty queue, every write slot and read slot free, the first
+;        epoch.
+; Wants: reu_half_banks (H).
+; Gives: read_bank_mask, write_slots, queue_bank, an empty queue,
+;        read_cache_epoch = 1.
 !zone reu_init
 reu_init
         ldx reu_half_banks      ; the read cache's banks: masked by H-1
@@ -222,16 +237,23 @@ reu_init
         sta read_cache_epoch
         rts
 
-; Mark every read slot empty: H*256 slots from bank 0.
+; Does:  Marks every read slot empty: H*256 slots from bank 0 (it goes on
+;        into zero_tags).
+; Wants: reu_half_banks (H).
+; Gives: The read slots' tags zeroed.
 clear_read_tags
         lda #0
         sta queue_index
         lda reu_half_banks
         sta queue_index+1
         lda #0                  ; from bank 0 (going on into zero_tags)
-; Zero the tags of queue_index slots, from page 0 of bank A on. The REU
-; reloads its registers after each transfer (REU_STASH_AGAIN), so each
-; slot needs only its page (and bank) changed: about 20 cycles a slot.
+
+; Does:  Zeroes the tags of a run of slots, one page each. The REU reloads
+;        its registers after each transfer (REU_STASH_AGAIN), so each slot
+;        needs only its page (and bank) changed: about 20 cycles a slot.
+; Wants: A = the first bank (from its page 0); queue_index = how many
+;        slots.
+; Gives: The tags zeroed; queue_index used up; slot_tag = 0.
 zero_tags
 .slots_left = queue_index       ; (shared counter) slots still to do
         sta dma_reu_address+2
@@ -273,9 +295,11 @@ zero_tags
         bne .next_slot          ; more to do
         rts
 
-; A new file: the read cache must not answer with the last file's
-; records. A new epoch does that; when the epoch runs out (back to 0),
-; every read slot is cleared and the epochs start again.
+; Does:  For a new file: the read cache must not answer with the last
+;        file's records. A new epoch does that; when the epochs run out
+;        (back to 0), every read slot is cleared and they start again.
+; Wants: read_cache_epoch.
+; Gives: A new read_cache_epoch.
 reu_new_file
         inc read_cache_epoch
         bne .done               ; a new epoch is enough
@@ -288,7 +312,11 @@ reu_new_file
 ; Where things are in the REU: each sets dma_reu_address. A = the byte
 ; within the slot.
 !zone reu_addresses
-; The read slot of record rec_no.
+
+; Does:  Finds a record's read slot in the REU: its page is the record
+;        number's low byte, its bank the high byte within the read cache.
+; Wants: rec_no = the record; A = the byte within the slot.
+; Gives: dma_reu_address.
 read_slot_address
         sta dma_reu_address
         lda rec_no              ; page: the low byte of the record number
@@ -297,8 +325,12 @@ read_slot_address
         and read_bank_mask
         sta dma_reu_address+2
         rts
-; The write slot of record rec_no: slot (rec_no mod write_slots), found
-; by dividing, 16 steps of shift and subtract.
+
+; Does:  Finds a record's write slot in the REU: slot (rec_no mod
+;        write_slots), found by dividing (16 steps of shift and subtract),
+;        from bank H on.
+; Wants: rec_no = the record; A = the byte within the slot.
+; Gives: dma_reu_address. X and Y are changed.
 write_slot_address
         sta dma_reu_address
         lda #0
@@ -334,8 +366,11 @@ write_slot_address
         adc reu_half_banks
         sta dma_reu_address+2
         rts
-; Queue entry queue_index: 2 bytes each, from page QUEUE_FIRST_PAGE of
-; the queue's bank on.
+
+; Does:  Finds a queue entry in the REU: 2 bytes each, from page
+;        QUEUE_FIRST_PAGE of the queue's bank on.
+; Wants: queue_index = the entry.
+; Gives: dma_reu_address.
 queue_entry_address
         lda queue_index
         asl
@@ -349,12 +384,17 @@ queue_entry_address
         sta dma_reu_address+2
         rts
 
-; Move the 2-byte tag between slot_tag and the REU at dma_reu_address.
-; Read it:
+; Does:  Reads the 2-byte tag at a place in the REU into slot_tag (it
+;        goes on into stash_tag's code with the command set).
+; Wants: dma_reu_address = the tag's place.
+; Gives: slot_tag.
 fetch_tag
         lda #REU_FETCH
         bne .move_tag           ; (always taken)
-; Write it:
+
+; Does:  Writes the 2-byte tag in slot_tag to a place in the REU.
+; Wants: dma_reu_address = the tag's place; slot_tag.
+; Gives: The tag in the REU.
 stash_tag
         lda #REU_STASH
 .move_tag
@@ -371,8 +411,10 @@ stash_tag
         pla
         jmp reu_transfer        ; move it (returning from there)
 
-; Read the record in the slot at dma_reu_address into memory at io_ptr
-; (RECORD_LEN bytes).
+; Does:  Reads the record in a slot of the REU into memory (RECORD_LEN
+;        bytes).
+; Wants: dma_reu_address = the slot; io_ptr = where it goes.
+; Gives: The record at io_ptr.
 fetch_record
         lda io_ptr
         sta dma_c64_address
@@ -386,9 +428,12 @@ fetch_record
         lda #REU_FETCH
         jmp reu_transfer        ; read it (returning from there)
 
-; Write write_len bytes from io_ptr into the slot at dma_reu_address
-; (from its byte 0), and fill the rest of the record with 0s: the same
-; record the drive would give back.
+; Does:  Writes a record into a slot of the REU, from its byte 0, and fills
+;        the rest of the record with 0s: the same record the drive would
+;        give back.
+; Wants: dma_reu_address = the slot; io_ptr = the bytes, write_len = how
+;        many.
+; Gives: The record in the REU; dma_fixed = 0.
 stash_record
         lda io_ptr
         sta dma_c64_address
@@ -422,9 +467,11 @@ stash_record
 .done   rts
 
 ;----------------------------------------------------------------------
-; Read record rec_no into memory at io_ptr from the REU: the copy
-; waiting in the write cache if there is one, else the read cache's.
-; Returns with carry clear if found, set if the REU does not have it.
+; Does:  Reads a record from the REU: the copy waiting in the write cache
+;        if there is one, else the read cache's.
+; Wants: rec_no = the record; io_ptr = where it goes.
+; Gives: Carry clear and the record at io_ptr if found; carry set if the
+;        REU does not have it.
 !zone reu_get
 reu_get
         lda #SLOT_TAG           ; which record waits in its write slot?
@@ -458,7 +505,10 @@ reu_get
         sec                     ; report: not in the REU
         rts
 
-; Put record rec_no (write_len bytes at io_ptr) into the read cache.
+; Does:  Puts a record into the REU's read cache, tagged with this file's
+;        epoch.
+; Wants: rec_no = the record; io_ptr = its bytes, write_len = how many.
+; Gives: The record and its tag in its read slot.
 !zone read_cache_put
 read_cache_put
         lda #0
@@ -473,10 +523,13 @@ read_cache_put
         jmp stash_tag           ; write the tag (returning from there)
 
 ;----------------------------------------------------------------------
-; Write record rec_no (write_len bytes at io_ptr) into the write cache,
-; where it waits for the disk. If another record waits in the same slot,
-; that one is written to the disk first; if the disk refuses, this
-; record is written straight to the disk instead.
+; Does:  Writes a record into the REU's write cache, where it waits for
+;        the disk (queued), and into the read cache. If another record
+;        waits in the same slot, that one is written to the disk first; if
+;        the disk refuses (or the queue is full), this record is written
+;        straight to the disk instead.
+; Wants: rec_no = the record; io_ptr = its bytes, write_len = how many.
+; Gives: The record in the REU (or on the disk).
 !zone write_cache_put
 write_cache_put
         lda #SLOT_TAG           ; what waits in its write slot?
@@ -512,9 +565,11 @@ write_cache_put
         jsr rel_write           ; write the record to the disk
         jmp read_cache_put      ; and the read cache gets it too (returning from there)
 
-; Write the record waiting in rec_no's write slot (its number is in
-; slot_tag) to the disk. rec_no, io_ptr and write_len are kept. Returns
-; with carry set on a drive error.
+; Does:  Writes the record waiting in a write slot to the disk, to make
+;        room for another record there.
+; Wants: slot_tag = the number of the record waiting there.
+; Gives: Carry set on a drive error (see write_slot_to_disk); rec_no,
+;        io_ptr and write_len are kept.
 evict_slot
         lda rec_no              ; keep rec_no, io_ptr and write_len
         pha
@@ -543,8 +598,11 @@ evict_slot
         sta rec_no
         rts                     ; (with the carry from write_slot_to_disk)
 
-; Before any record changes on the disk, the header there must say
-; "unclean": a cut-off session is then noticed when the file is opened.
+; Does:  Before any record changes on the disk, makes the header there say
+;        "unclean": a cut-off session is then noticed when the file is
+;        opened. Nothing if it says so already.
+; Wants: disk_clean.
+; Gives: disk_clean = 0, the header written; io_ptr and write_len kept.
 mark_header_unclean
         lda disk_clean
         beq .done               ; it says so already
@@ -565,9 +623,14 @@ mark_header_unclean
         sta io_ptr
 .done   rts
 
-; Write the record rec_no waiting in its write slot to the cache file
-; on disk, and free the slot. Returns with carry set, and a message, on
-; a drive error (the slot is then kept).
+; Does:  Writes a record waiting in its write slot to the cache file on
+;        disk (up to its last byte that is not 0), and frees the slot. A
+;        record past the end of the file on disk is checked with the
+;        drive.
+; Wants: rec_no = the record.
+; Gives: Carry clear when written (disk_high_water moved on if need be);
+;        carry set, a message, drain_failed = io_error = 1 on a drive
+;        error (the slot is then kept).
 !zone write_slot_to_disk
 write_slot_to_disk
         jsr mark_header_unclean ; the header on disk must say "unclean" first
@@ -627,9 +690,13 @@ write_slot_to_disk
 ;----------------------------------------------------------------------
 ; The queue of the record numbers that wait for the disk.
 !zone queue
-; Add rec_no to the queue. When the queue is full, the oldest waiting
-; record is written to the disk first, until there is room. Returns
-; with carry set if there is no room (the disk refused).
+
+; Does:  Adds a record number to the queue of records waiting for the
+;        disk. When the queue is full, the oldest waiting record is written
+;        to the disk first, until there is room.
+; Wants: rec_no = the record.
+; Gives: Carry clear when added; carry set if there is no room (the disk
+;        refused).
 queue_push
         lda queue_count
         cmp #<QUEUE_SIZE
@@ -641,7 +708,10 @@ queue_push
         beq queue_push          ; written: try again
         sec                     ; the disk refused: report no room
         rts
-; drain_one, keeping rec_no, io_ptr and write_len.
+
+; Does:  drain_one, keeping rec_no, io_ptr and write_len.
+; Wants: As drain_one.
+; Gives: As drain_one.
 drain_one_keeping
         lda rec_no              ; keep rec_no, io_ptr and write_len
         pha
@@ -665,7 +735,10 @@ drain_one_keeping
         pla
         sta rec_no
         rts
-; Add rec_no at the queue's tail (there is room). Returns with carry clear.
+
+; Does:  Adds a record number at the queue's tail (there is room).
+; Wants: rec_no = the record; queue_tail, queue_count.
+; Gives: The entry added; carry clear.
 queue_add
         lda queue_tail
         sta queue_index
@@ -689,8 +762,10 @@ queue_add
         inc queue_count+1
 .added  clc                     ; report: added
         rts
-; Take the oldest entry from the queue's head into rec_no (the queue is
-; not empty).
+
+; Does:  Takes the oldest entry from the queue's head.
+; Wants: A queue that is not empty.
+; Gives: rec_no = the record number.
 queue_pop
         lda queue_head
         sta queue_index
@@ -715,8 +790,10 @@ queue_pop
 .count_low
         dec queue_count
         rts
-; Move rec_no to or from the queue entry at dma_reu_address: A =
-; REU_STASH or REU_FETCH.
+
+; Does:  Moves rec_no to or from a queue entry in the REU.
+; Wants: A = REU_STASH or REU_FETCH; dma_reu_address = the entry.
+; Gives: rec_no written there, or read from there.
 queue_transfer
         pha                     ; (keeping the command)
         lda #<rec_no
@@ -731,9 +808,12 @@ queue_transfer
         pla
         jmp reu_transfer        ; move it (returning from there)
 
-; Write the oldest waiting record to the disk. Queue entries whose slot
-; holds another record by now are old: they are skipped. On a drive
-; error the record goes back into the queue.
+; Does:  Writes the oldest waiting record to the disk. Queue entries
+;        whose slot holds another record by now are old: they are
+;        skipped. On a drive error the record goes back into the queue.
+; Wants: The queue.
+; Gives: One record on the disk (or none waiting); drain_failed set on a
+;        drive error. rec_no, io_ptr and write_len are changed.
 drain_one
         ; take entries from the queue until one is still waiting
 .next_entry
@@ -756,10 +836,12 @@ drain_one
 .done   rts
 
 ;----------------------------------------------------------------------
-; One piece of background disk work: one waiting record, or, when none
-; waits, the header (marked clean) once the memory is all synced.
-; rec_no, io_ptr and write_len are kept. Returns with carry set if
-; there was nothing to do.
+; Does:  One piece of background disk work: one waiting record, or, when
+;        none waits, the header (marked clean) once the memory is all
+;        synced.
+; Wants: The queue; header_dirty, need_sync.
+; Gives: Carry clear if work was done, set if there was nothing to do.
+;        rec_no, io_ptr and write_len are kept.
 !zone drain_step
 drain_step
         lda rec_no              ; keep rec_no, io_ptr and write_len
@@ -816,10 +898,11 @@ drain_step
         sta rec_no
         rts
 
-; Bring the cache on disk fully up to date now: sync the memory into
-; the write cache (the header last), then write everything waiting to
-; the disk, showing how many records are left. Returns with carry set on
-; an error.
+; Does:  Brings the cache on disk fully up to date now: syncs the memory
+;        into the write cache (the header last), then writes everything
+;        waiting to the disk, showing how many records are left.
+; Wants: An open cache.
+; Gives: Carry clear when all is on the disk; carry set on an error.
 !zone drain_all
 drain_all
         lda #0
@@ -853,7 +936,10 @@ drain_all
 .failed sec                     ; report: failed
         rts
 
-; Forget every waiting record (the cache file is being built again).
+; Does:  Forgets every record waiting in the write cache (the cache file
+;        is being built again): their slots are freed.
+; Wants: The queue.
+; Gives: An empty queue; header_dirty = drain_failed = 0.
 !zone write_cache_discard
 write_cache_discard
         ; take the entries from the queue one by one, freeing their slots
@@ -875,7 +961,10 @@ write_cache_discard
         rts
 
 ;----------------------------------------------------------------------
-; The start screen's line: "reu 512k: 256k read + 256k write".
+; Does:  Makes the start screen's REU line the message: "reu 512k: 256k
+;        read + 256k write".
+; Wants: reu_half_banks.
+; Gives: message_buf/message_len.
 !zone reu_banner
 reu_banner
         lda #0
@@ -920,8 +1009,11 @@ reu_banner
 ; Record reads and writes for rec_read and rec_write in the main
 ; program.
 !zone reu_read
-; Read record rec_no: from the REU if it has it, else from the drive
-; (and then into the read cache).
+
+; Does:  Reads a record: from the REU if it has it, else from the drive
+;        (and then into the read cache).
+; Wants: rec_no = the record; io_ptr = where it goes.
+; Gives: The record at io_ptr; write_len kept.
 reu_read
         jsr reu_get             ; does the REU have it?
         bcc .done               ; yes: read
@@ -936,8 +1028,12 @@ reu_read
 .done   rts
 
 !zone reu_write
-; Write record rec_no: into the write cache, or, while the cache is
-; built (write_bypass), straight to the drive and into the read cache.
+
+; Does:  Writes a record: into the write cache, or, while the cache is
+;        built (write_bypass), straight to the drive and into the read
+;        cache (but the header, which is only read when a file is opened).
+; Wants: rec_no = the record; io_ptr = its bytes, write_len = how many.
+; Gives: The record in the REU or on the disk.
 reu_write
         lda write_bypass
         bne .to_disk            ; the cache is being built: to the drive
@@ -952,8 +1048,10 @@ reu_write
         jmp read_cache_put      ; no: into the read cache (returning from there)
 .done   rts
 
-; Called while the editor waits for a key: write one waiting record (or
-; the header) to the disk.
+; Does:  Called while the editor waits for a key: writes one waiting
+;        record (or the header) to the disk, then redraws the header.
+; Wants: drain_failed, queue_count, header_dirty, need_sync.
+; Gives: As drain_step (nothing if nothing waits or the drive refused).
 !zone reu_idle
 reu_idle
         lda drain_failed
@@ -970,11 +1068,13 @@ reu_idle
         jmp idle_run            ; do one step, then redraw the header (returning from there)
 .done   rts
 
-; The header's "reu n  ": n is how many more records the write cache can
-; take: its size (the write slots, at most the queue's size) less the
-; records waiting for the disk (and the header). It goes down as lines
-; change and back up as they reach the disk; the full number means that
-; everything is on the disk.
+; Does:  Adds "reu n  " to the header: n is how many more records the
+;        write cache can take: its size (the write slots, at most the
+;        queue's size) less the records waiting for the disk (and the
+;        header). It goes down as lines change and back up as they reach
+;        the disk; the full number means everything is on the disk.
+; Wants: queue_count, header_dirty, write_slots.
+; Gives: The text added to header_buf/header_len.
 !zone reu_header
 reu_header
         ldx #<m_reu

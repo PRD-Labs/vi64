@@ -38,8 +38,12 @@
 basic_line_end
         !word 0                 ; no more lines
 
-; Ask for the file to make and where its parts are, check everything that
-; could go wrong, then join the parts.
+; Does:  SPLICE's start (the SYS lands here): asks for the file to make and
+;        where its parts are, checks everything that could go wrong (no
+;        parts, gaps, vi64 caches with edits, an existing file), then joins
+;        the parts.
+; Wants: To be started from BASIC.
+; Gives: Does not return to a caller: it ends through quit, back to BASIC.
 !zone main
 main    jsr start_up            ; variables, screen, drive
         ldx #<m_title
@@ -147,8 +151,12 @@ main    jsr start_up            ; variables, screen, drive
         jmp quit                ; and leave
 
 ;---------------------------------------------------------------- joining
-; Join the parts into splice.tmp next to the file, then replace the file
-; with it, delete the file's clean vi64 cache and show the totals.
+; Does:  Joins the parts into splice.tmp next to the file (a part that does
+;        not end with a RETURN gets one), then replaces the file with it,
+;        deletes the file's clean vi64 cache and shows the totals.
+; Wants: The file's and the parts' places and names; part_count = the
+;        last part.
+; Gives: The file made. Errors end the program (see cleanup).
 !zone splice_parts
 splice_parts
         lda #0
@@ -285,7 +293,9 @@ splice_parts
         jsr newline             ; end the line
         jmp show_totals         ; "1234 lines, 56789 bytes" (and return)
 
-; Delete splice.tmp (in the current place).
+; Does:  Deletes splice.tmp in the current place.
+; Wants: The file's place current.
+; Gives: A = the drive's status number.
 delete_temp
         jsr dos_text_clear      ; build "S" + prefix (or ":") + "splice.tmp"
         lda #DOS_SCRATCH
@@ -296,8 +306,10 @@ delete_temp
         jsr dos_text_add_string ; the name
         jmp send_command        ; send it (and return from there)
 
-; Called by quit. After a stop or an error: delete splice.tmp, and say
-; that the file is as it was.
+; Does:  Called by quit. After a stop or an error: deletes splice.tmp, and
+;        says that the file is as it was.
+; Wants: output_open, work_started.
+; Gives: splice.tmp gone; the message.
 !zone cleanup
 cleanup lda output_open
         beq .closed             ; splice.tmp is not open
@@ -316,8 +328,11 @@ cleanup lda output_open
         jsr print               ; " is unchanged."
 .done   rts
 
-; Write one RETURN to the output file: for a part that does not end with
-; one, so that its last line does not run into the next part's first.
+; Does:  Writes one RETURN to the output file: for a part that does not end
+;        with one, so that its last line does not run into the next part's
+;        first.
+; Wants: The output file open (LF_DST).
+; Gives: The RETURN written and counted; last_byte = RETURN.
 !zone write_return
 write_return
         ldx #LF_DST

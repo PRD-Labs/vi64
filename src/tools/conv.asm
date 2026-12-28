@@ -197,7 +197,11 @@ menu_row_ptr    = screen_ptr    ; (shared pointer) its row in screen memory,
 menu_colour_ptr = heap_ptr      ; (shared pointer) and in colour memory
 
 ;---------------------------------------------------------------- main
-; Ask for a conversion, do it, and ask for the next, until the user quits.
+; Does:  CONV's start (the SYS lands here): asks for a conversion, does
+;        it, and asks for the next, until the user quits. The RAM under
+;        BASIC is CONV's until then.
+; Wants: To be started from BASIC.
+; Gives: Does not return to a caller: it ends through quit, back to BASIC.
 !zone main
 main    jsr start_up            ; variables, screen, drive
         jsr clear_conv_vars     ; and CONV's own variables
@@ -219,7 +223,9 @@ main    jsr start_up            ; variables, screen, drive
         jmp .next_file          ; and ask for the next
 .leave  jmp quit                ; back to BASIC
 
-; Clear CONV's variables (start_up clears the shared ones).
+; Does:  Clears CONV's own variables (start_up clears the shared ones).
+; Wants: Nothing.
+; Gives: conv_vars up to program_vars_end = 0.
 !zone clear_conv_vars
 clear_conv_vars
         lda #<conv_vars
@@ -244,13 +250,14 @@ clear_conv_vars
         rts
 
 ;---------------------------------------------------------------- questions
-; Ask for the file to convert and its format, then the file to make and
-; its format (and the question a format may have). Returns with carry set
-; when the user quits. Otherwise the source is in in_place and in_name,
-; the target in out_place and out_name and also in file 0 (file_place,
-; file_name) for the shared routines, out_exists says whether the target
-; is there already (the user agreed to replace it), and neither file has
-; a vi64 cache with unsaved edits.
+; Does:  Asks for the file to convert and its format, then the file to
+;        make and its format (and the question a format may have), with
+;        the checks: the source can be read, neither file has a vi64 cache
+;        with unsaved edits, a target that is there may be replaced.
+; Wants: Nothing.
+; Gives: Carry set when the user quits. Else in_place/in_name, in_format,
+;        in_option; out_place/out_name (also file 0: file_place,
+;        file_name), out_format, out_option; out_exists.
 !zone ask_conversion
 ask_conversion
         ; ask for the source until it is one that can be read
@@ -322,19 +329,21 @@ ask_conversion
 .to_source
         jmp .ask_source         ; (too far for a branch)
 
-; Ask for a format with a menu: a tree of the systems, "# name" a
-; format, "! Name" a system with more than one, which RETURN (or CRSR
-; RIGHT) opens below it, its lines marked once more ("##", "!!", "###").
-; CRSR UP and DOWN move the bar in the list opened last, a letter moves
-; it to the next line there that starts with it, RETURN chooses; CRSR
-; LEFT or the back-arrow closes the list opened last or, with none open,
-; goes back to the file's question, as RUN/STOP does. The menu takes
-; MENU_ROWS rows below the cursor; when a format is chosen they hold its
-; path ("! Commodore", "!! Amiga", "### iff ftxt (formatted text)") and
-; the cursor goes on below it. A screen dump to write then asks whether
-; colour memory goes too. X = 1 for the target (0 for the source).
-; Returns A = the format (FORMAT_...) and Y = its option, or carry set
-; for no answer.
+; Does:  Asks for a format with a menu: a tree of the systems, "# name" a
+;        format, "! Name" a system with more than one, which RETURN (or
+;        CRSR RIGHT) opens below it, its lines marked once more ("##",
+;        "!!", "###"). CRSR UP and DOWN move the bar in the list opened
+;        last, a letter moves it to the next line there that starts with
+;        it, RETURN chooses; CRSR LEFT or the back-arrow closes the list
+;        opened last or, with none open, goes back to the file's question,
+;        as RUN/STOP does. The menu takes MENU_ROWS rows below the cursor;
+;        when a format is chosen they hold its path ("! Commodore", "!!
+;        Amiga", "### iff ftxt (formatted text)") and the cursor goes on
+;        below it. A screen dump to write then asks whether colour memory
+;        goes too.
+; Wants: X = 0 for the source, 1 for the target.
+; Gives: Carry clear, A = the format (FORMAT_...) and Y = its option;
+;        carry set for no answer.
 !zone ask_format
 ask_format
         stx option_side
@@ -444,7 +453,9 @@ ask_format
         clc                     ; report: answered
         rts
 
-; X = the node under the bar in the list opened last.
+; Does:  Finds the node under the bar in the list opened last.
+; Wants: menu_depth, menu_first, menu_bar.
+; Gives: X = the node. Y = menu_depth.
 bar_node
         ldy menu_depth
         lda menu_first,y
@@ -453,9 +464,11 @@ bar_node
         tax
         rts
 
-; A key that is not one of the menu's own: if it is a letter, the bar
-; goes to the next line of the list opened last (round to the first)
-; that starts with it; with none, it stays.
+; Does:  For a key that is not one of the menu's own: if it is a letter,
+;        the bar goes to the next line of the list opened last (round to
+;        the first) that starts with it; with none, it stays.
+; Wants: A = the key; the menu's state.
+; Gives: menu_bar of the list opened last.
 !zone menu_letter
 menu_letter
 .key    = menu_work             ; the key (without SHIFT)
@@ -496,16 +509,23 @@ menu_letter
         sta menu_bar,y
         rts
 
-; Show the menu in its rows: the systems, and inside them each list
-; opened, the bar in the list opened last.
+; Does:  Shows the menu in its rows: the systems, and inside them each
+;        list opened, the bar in the list opened last (it goes on into
+;        draw_list for the systems' list).
+; Wants: The menu's state (menu_depth, menu_first, menu_count, menu_bar);
+;        menu_top.
+; Gives: The rows drawn.
 draw_menu
         jsr clear_menu          ; blank rows first
         lda #0
         sta menu_drawn          ; the systems' list,
         ; (draw_list follows)
 
-; Draw the list of depth menu_drawn and, below its line, each list
-; opened from it (draw_list calls itself for those).
+; Does:  Draws a list of the menu and, below its line, each list opened
+;        from it (it calls itself for those).
+; Wants: menu_drawn = the list's depth; menu_row = where it starts; the
+;        menu's state.
+; Gives: The lines drawn; menu_row past them; menu_index used.
 !zone draw_list
 draw_list
         ldx menu_drawn
@@ -544,10 +564,12 @@ draw_list
         jmp .next_line          ; the next line
 .done   rts
 
-; Line menu_row of the menu: node menu_node, its mark ("#" a format, "!"
-; a system) once for each depth to menu_drawn, a blank, its text; all
-; reversed (and the rest of the row: the bar) if menu_reverse is
-; SCREEN_REVERSE. Then menu_row is the next row.
+; Does:  Draws a line of the menu: a node's mark ("#" a format, "!" a
+;        system) once for each depth to menu_drawn, a blank, its text; all
+;        reversed (and the rest of the row: the bar) if menu_reverse is
+;        SCREEN_REVERSE.
+; Wants: menu_row, menu_node, menu_drawn, menu_reverse.
+; Gives: The line on the screen; menu_row the next row.
 !zone draw_node
 draw_node
         lda menu_row
@@ -590,9 +612,10 @@ draw_node
 .done   inc menu_row
         rts
 
-; Put PETSCII character A (one of the menu's: $20-$5f, $c0-$df) at
-; column menu_column of the row at menu_row_ptr, reversed with
-; menu_reverse, and move on a column. (X and Y are kept.)
+; Does:  Puts one of the menu's PETSCII characters ($20-$5f, $c0-$df) on
+;        the screen and moves on a column.
+; Wants: A = the character; menu_row_ptr, menu_column, menu_reverse.
+; Gives: menu_column one more. X and Y are kept.
 !zone put_char
 put_char
         cmp #PET_HIGH_RANGE
@@ -611,9 +634,11 @@ put_char
         ldy menu_y
         rts
 
-; Blank the menu's rows, in the text's colour, each a line of its own
-; (in the KERNAL's table of screen lines); the cursor at the first, and
-; menu_row too.
+; Does:  Blanks the menu's rows, in the text's colour, each a line of its
+;        own (in the KERNAL's table of screen lines); puts the cursor at
+;        the first.
+; Wants: menu_top; TEXT_COLOUR.
+; Gives: The rows blank; menu_row = menu_top.
 !zone clear_menu
 clear_menu
         lda menu_top
@@ -647,8 +672,9 @@ clear_menu
         clc                     ; (set, not read)
         jmp KERNAL_PLOT         ; ROM: the cursor there (and return from there)
 
-; menu_row_ptr and menu_colour_ptr: the start of row A in screen and
-; colour memory. (Y is kept.)
+; Does:  Finds the start of a screen row in screen and colour memory.
+; Wants: A = the row.
+; Gives: menu_row_ptr, menu_colour_ptr. Y is kept.
 !zone row_address
 row_address
         tax
@@ -675,10 +701,12 @@ row_address
         sta menu_colour_ptr+1
         rts
 
-; The menu's rows blank again, and the path to the format chosen printed
-; at the first, a line for each list opened: "! Commodore", "!! Amiga",
-; "### iff ftxt (formatted text)" (or just "# unix"). The cursor goes on
-; below it.
+; Does:  Blanks the menu's rows again and prints the path to the format
+;        chosen at the first, a line for each list opened ("! Commodore",
+;        "!! Amiga", "### iff ftxt (formatted text)", or just "# unix").
+;        The cursor goes on below it.
+; Wants: The menu's state (the lists opened, the bar).
+; Gives: The path on the screen.
 !zone menu_path
 menu_path
         jsr clear_menu          ; blank, the cursor at the first row
@@ -714,12 +742,14 @@ menu_path
         jmp .next_list          ; the next
 .done   rts
 
-; Ask for the file to make: a name, with a drive and/or a place before it
-; when it is not to go next to the source ("#9 name", "3:name",
-; "//dir/:name"). "@cmd" sends a disk command, as at the other prompts.
-; Returns with carry set for the back-arrow or an empty line. Otherwise
-; out_place and out_name are set, and logical file 14 is open as the
-; command channel if the target is on another drive.
+; Does:  Asks for the file to make: a name, with a drive and/or a place
+;        before it when it is not to go next to the source ("#9 name",
+;        "3:name", "//dir/:name"). "@cmd" sends a disk command, as at the
+;        other prompts.
+; Wants: in_place (the default place).
+; Gives: Carry set for the back-arrow or an empty line. Else out_place,
+;        out_name; logical file 14 open as the command channel if the
+;        target is on another drive.
 !zone ask_target_file
 ask_target_file
         ; ask until a usable answer comes
@@ -794,7 +824,9 @@ ask_target_file
 .cancel sec                     ; report: none
         rts
 
-; Make the source's place the current place.
+; Does:  Makes the source's place the current place.
+; Wants: in_place.
+; Gives: device, prefix and command_file (PLACE_SIZE bytes).
 !zone use_source_place
 use_source_place
         ldy #PLACE_SIZE-1
@@ -806,7 +838,9 @@ use_source_place
         bpl .copy_byte          ; more bytes to copy
         rts
 
-; Make the target's place the current place.
+; Does:  Makes the target's place the current place.
+; Wants: out_place.
+; Gives: device, prefix and command_file (PLACE_SIZE bytes).
 !zone use_target_place
 use_target_place
         ldy #PLACE_SIZE-1
@@ -818,8 +852,11 @@ use_target_place
         bpl .copy_byte          ; more bytes to copy
         rts
 
-; Is the file in cur_name there (in the current place)? It is opened and
-; closed again. Returns with carry set if not, after the drive's message.
+; Does:  Checks that a file is there, in the current place: it is opened
+;        and closed again.
+; Wants: cur_name; the current place.
+; Gives: Carry clear if it is; carry set, after the drive's message, if
+;        not.
 !zone source_exists
 source_exists
         jsr dos_text_clear      ; build prefix + name
@@ -833,9 +870,11 @@ source_exists
         clc                     ; report: there
 .done   rts
 
-; Has file 0 a vi64 cache with unsaved edits? Returns with carry set if
-; it has (it is listed, with advice), or if its directory cannot be read
-; (the reason is printed). A clean cache is marked for deleting.
+; Does:  Checks file 0 for a vi64 cache with unsaved edits; a clean cache
+;        is marked for deleting.
+; Wants: file 0 (file_place, file_name).
+; Gives: Carry set if it has one (it is listed, with advice), or if its
+;        directory cannot be read (the reason is printed); else clear.
 !zone no_unsaved_edits
 no_unsaved_edits
         lda #0
@@ -848,10 +887,11 @@ no_unsaved_edits
         jsr check_caches        ; with unsaved edits?
 .done   rts
 
-; Is the target (file 0, in the current place) there already? If it is,
-; ask whether to replace it. Returns with carry set if the user keeps it,
-; or if the drive reports another error (its message is shown).
-; out_exists says whether the target is there.
+; Does:  Checks whether the target is there already; if it is, asks
+;        whether to replace it.
+; Wants: file 0 = the target; the current place.
+; Gives: out_exists; carry set if the user keeps it, or if the drive
+;        reports another error (its message is shown).
 !zone target_exists
 target_exists
         lda #0
@@ -896,11 +936,15 @@ target_exists
         rts
 
 ;---------------------------------------------------------------- converting
-; Convert the source into conv.tmp next to the target, then put it in the
-; target's place: the old target is deleted, with its clean vi64 cache,
-; and conv.tmp renamed. A geoWrite or IFF FTXT target takes two passes:
-; the first measures the pages, which the CVT file lists before them, or
-; the text, whose length comes before it.
+; Does:  Converts the source into conv.tmp next to the target, then puts
+;        it in the target's place: the old target is deleted, with its
+;        clean vi64 cache, and conv.tmp renamed. A geoWrite or IFF FTXT
+;        target takes two passes: the first measures the pages, which the
+;        CVT file lists before them, or the text, whose length comes before
+;        it.
+; Wants: The conversion asked for (see ask_conversion); the modules.
+; Gives: The target made and the totals shown. Errors end the program
+;        (see cleanup).
 !zone convert_file
 convert_file
         ldx #<m_converting
@@ -977,9 +1021,11 @@ convert_file
         jsr show_totals         ; "1234 lines, 56789 bytes"
         jmp newline             ; a blank line before the next question (and return)
 
-; Open conv.tmp next to the target (the current place): a PRG file for
-; SpeedScript and a screen dump, a SEQ file for the others. An error ends
-; the program.
+; Does:  Opens conv.tmp next to the target (the current place): a PRG file
+;        for SpeedScript and a screen dump, a SEQ file for the others. An
+;        error ends the program.
+; Wants: out_format; the target's place current.
+; Gives: conv.tmp open as LF_DST; output_open = 1.
 !zone open_temp
 open_temp
         jsr dos_text_clear      ; build "@" + prefix (or ":") + "conv.tmp,s,w"
@@ -1012,7 +1058,9 @@ open_temp
         sta out_pos+1
         rts
 
-; Delete conv.tmp (in the current place).
+; Does:  Deletes conv.tmp in the current place.
+; Wants: The target's place current.
+; Gives: A = the drive's status number.
 delete_temp
         jsr dos_text_clear      ; build "S" + prefix (or ":") + "conv.tmp"
         lda #DOS_SCRATCH
@@ -1023,8 +1071,10 @@ delete_temp
         jsr dos_text_add_string ; the name
         jmp send_command        ; send it (and return from there)
 
-; Called by quit. After a stop or an error: delete conv.tmp, and say that
-; the target is as it was.
+; Does:  Called by quit. Puts BASIC's ROM back; after a stop or an error,
+;        deletes conv.tmp and says that the target is as it was.
+; Wants: output_open, work_started.
+; Gives: conv.tmp gone; the message.
 !zone cleanup
 cleanup lda #MEMORY_NORMAL      ; BASIC's ROM back for BASIC
         sta CPU_PORT
@@ -1046,9 +1096,13 @@ cleanup lda #MEMORY_NORMAL      ; BASIC's ROM back for BASIC
         jsr print               ; " is unchanged."
 .done   rts
 
-; One pass over the source: open it, let the reader for its format turn
-; it into PETSCII and the writer for the target's format turn that into
-; the target's bytes, and close it. The lines and bytes are counted.
+; Does:  One pass over the source: opens it, lets the reader for its
+;        format turn it into PETSCII and the writer for the target's
+;        format turn that into the target's bytes, and closes it. The lines
+;        and bytes are counted.
+; Wants: The modules in place; in_format, out_format and options;
+;        counting (1: the first of two passes, nothing written).
+; Gives: total_lines, total_bytes.
 !zone convert_pass
 convert_pass
         lda #0
@@ -1100,12 +1154,16 @@ convert_pass
         jsr count_line          ; a last line without one counts too
 .done   rts
 
-; Nothing to do (a writer module's start or end may jump here).
+; Does:  Nothing (a writer module's start or end may jump here).
+; Wants: Nothing.
+; Gives: Nothing.
 do_nothing
         rts
 
-; Open the source (in the current place) for reading, with any type. An
-; error ends the program.
+; Does:  Opens the source (in the current place) for reading, with any
+;        type. An error ends the program.
+; Wants: in_name; the source's place current.
+; Gives: The file open as LF_SRC; an empty input buffer.
 !zone open_source
 open_source
         jsr dos_text_clear      ; build prefix + name
@@ -1135,8 +1193,11 @@ open_source
         rts
 
 ;---------------------------------------------------------------- reading and writing
-; The next byte of the source in A (Y is changed). Returns with carry set
-; at the end of the file.
+; Does:  Gives the next byte of the source, reading more into the input
+;        buffer when it is empty.
+; Wants: The source open; in_pos, in_end.
+; Gives: Carry clear and A = the byte; carry set at the end of the file.
+;        Y is changed.
 !zone in_byte
 in_byte
         lda in_pos
@@ -1155,9 +1216,11 @@ in_byte
 .taken  clc                     ; report: a byte
 .done   rts
 
-; Fill the input buffer from the source (LF_SRC). Returns with carry set
-; if the file has no more data. A read error is reported and ends the
-; program. RUN/STOP is checked every 256 bytes.
+; Does:  Fills the input buffer from the source. A read error is reported
+;        and ends the program. RUN/STOP is checked every 256 bytes.
+; Wants: The source open as LF_SRC; in_eof.
+; Gives: in_pos = IN_BUF, in_end = where the data ends; carry set if the
+;        file has no more data.
 !zone fill_input
 fill_input
         lda in_eof
@@ -1209,8 +1272,11 @@ fill_input
 .failed jsr KERNAL_CLRCHN       ; ROM: back to the keyboard
         jmp report_read_error   ; say so, and leave
 
-; Write A to the target, through the output buffer, and count it. In the
-; first of two passes nothing is written. X and Y may change.
+; Does:  Writes a byte to the target, through the output buffer, and
+;        counts it. In the first of two passes nothing is written.
+; Wants: A = the byte; out_pos; counting.
+; Gives: The byte in the buffer (written when it is full). X and Y may
+;        change.
 !zone out_byte
 out_byte
         ldy counting
@@ -1226,8 +1292,10 @@ out_byte
         jmp flush_output        ; the buffer is full: write it (and return)
 .done   rts
 
-; Write the output buffer to the target (LF_DST) and empty it. RUN/STOP
-; is checked every 256 bytes.
+; Does:  Writes the output buffer to the target and empties it. RUN/STOP
+;        is checked every 256 bytes.
+; Wants: The target open as LF_DST; OUT_BUF up to out_pos.
+; Gives: out_pos = OUT_BUF.
 !zone flush_output
 flush_output
         lda #<OUT_BUF
@@ -1267,7 +1335,9 @@ flush_output
         jsr print               ; the drive is gone
         jmp quit                ; leave
 
-; Write A bytes from the address in X/Y to the target.
+; Does:  Writes bytes from memory to the target.
+; Wants: A = how many; X/Y = their address (low/high).
+; Gives: The bytes written (see out_byte).
 !zone out_bytes
 out_bytes
         stx table_ptr
@@ -1287,7 +1357,9 @@ out_bytes
         jmp .next_byte          ; on to the next
 .done   rts
 
-; Write A zeros to the target.
+; Does:  Writes zeros to the target.
+; Wants: A = how many.
+; Gives: The zeros written (see out_byte).
 !zone out_zeros
 out_zeros
         sta run_left
@@ -1301,8 +1373,10 @@ out_zeros
         jmp .next_zero          ; on to the next
 .done   rts
 
-; Pass the PETSCII character in A to the writer for the target's format,
-; counting the lines and keeping the column of the line being made.
+; Does:  Passes a PETSCII character to the writer for the target's format,
+;        counting the lines and keeping the column of the line being made.
+; Wants: A = the character; writer_vector.
+; Gives: What the writer does; in_column, line_open.
 !zone emit
 emit    cmp #PET_RETURN
         bne .character          ; not the end of a line
@@ -1319,8 +1393,10 @@ emit    cmp #PET_RETURN
         stx line_open
         jmp (writer_vector)     ; write it (and return from there)
 
-; Blanks up to the next column that is a multiple of 8 (at least one):
-; a TAB.
+; Does:  Emits blanks up to the next column that is a multiple of 8 (at
+;        least one): a TAB.
+; Wants: in_column.
+; Gives: The blanks emitted.
 !zone expand_tab
 expand_tab
         ; one blank after another
@@ -1333,7 +1409,9 @@ expand_tab
 
 
 ;---------------------------------------------------------------- PETSCII
-; Read PETSCII as it is.
+; Does:  The reader for PETSCII (built in): passes every byte on as it is.
+; Wants: The source open.
+; Gives: Every byte emitted, to the end of the file.
 !zone petscii_reader
 petscii_reader
         ; one byte after another until the file ends
@@ -1344,17 +1422,22 @@ petscii_reader
         jmp .next_byte          ; on to the next
 .done   rts
 
-; Write PETSCII as it is.
+; Does:  The writer for PETSCII (built in): writes the character as it is.
+; Wants: A = the character.
+; Gives: As out_byte.
 petscii_writer
         jmp out_byte            ; as it is (and return from there)
 
 
-; One byte of ASCII (for the modules that read ASCII or turn bytes into
-; it: ASCII, EBCDIC, CP/M, Apple II): CR, LF, CR LF and LF CR (the BBC
-; Micro's) each end a line, so CR LF CR LF is two line ends and so is
-; LF CR LF CR; TAB goes on to the next column that is a multiple of
-; 8; from $80 up the bytes are UTF-8 (or Latin-1): a character's first
-; byte ($c0-$ff) gives a "?", the others are dropped.
+; Does:  Takes one byte of ASCII (for the modules that read ASCII or turn
+;        bytes into it: ASCII, EBCDIC, CP/M, Apple II): CR, LF, CR LF and LF
+;        CR (the BBC Micro's) each end a line, so CR LF CR LF is two line
+;        ends and so is LF CR LF CR; TAB goes on to the next column that is
+;        a multiple of 8; from $80 up the bytes are UTF-8 (or Latin-1): a
+;        character's first byte ($c0-$ff) gives a "?", the others are
+;        dropped. Other bytes are emitted as they are.
+; Wants: A = the byte; last_cr (what the last byte was).
+; Gives: What it stands for emitted; last_cr.
 !zone text_in
 text_in cmp #ASCII_CR
         bne .not_cr             ; not a CR
@@ -1399,8 +1482,10 @@ text_in cmp #ASCII_CR
 
 
 
-; If reversed text is being read (a SpeedScript format command, ATASCII's
-; inverse video), end it (RVS OFF).
+; Does:  Ends reversed text being read (a SpeedScript format command,
+;        ATASCII's inverse video) with RVS OFF, if there is any.
+; Wants: in_rvs.
+; Gives: in_rvs = 0; RVS OFF emitted if it was on.
 !zone reverse_ends
 reverse_ends
         lda in_rvs
@@ -1423,8 +1508,10 @@ reverse_ends
 
 
 ;---------------------------------------------------------------- modules
-; Load the modules the two formats need (PETSCII needs none). Returns with
-; carry set if one cannot be loaded and the user gives up.
+; Does:  Loads the modules the two formats need (PETSCII needs none).
+; Wants: in_format, out_format.
+; Gives: Carry clear and the modules in their areas; carry set if one
+;        cannot be loaded and the user gives up.
 !zone load_modules
 load_modules
         lda in_format
@@ -1436,10 +1523,13 @@ load_modules
         jmp load_module         ; load it if needed (and return from there)
 .done   rts
 
-; Load the module for format A, its reader (X = 0) or writer (X = 1),
-; unless it is in memory already. When it cannot be loaded, say so and
-; ask where the modules are, until one loads or the user gives up (carry
-; set).
+; Does:  Loads the module for a format, unless it is in memory already.
+;        When it cannot be loaded, says so and asks where the modules are,
+;        until one loads or the user gives up.
+; Wants: A = the format; X = 0 for its reader, 1 for its writer; the
+;        modules' place.
+; Gives: Carry clear and the module in its area; carry set if the user
+;        gives up.
 !zone load_module
 load_module
         sta mod_format
@@ -1470,8 +1560,9 @@ load_module
 .loaded clc                     ; report: in memory
         rts
 
-; Is the module mod_kind for mod_format in its area, made for this CONV?
-; Returns with carry clear if it is; table_ptr points to the area.
+; Does:  Tells whether a module is in its area, made for this CONV.
+; Wants: mod_kind, mod_format.
+; Gives: Carry clear if it is; table_ptr = the area.
 !zone module_in_memory
 module_in_memory
         lda #<READER_AREA       ; the area, and the header it must have
@@ -1512,9 +1603,11 @@ module_in_memory
         sec                     ; report: not there
         rts
 
-; LOAD the module's file (the modules' prefix + "conv.r.NAME" or
-; "conv.w.NAME") from the modules' drive into its area. Returns with carry
-; set if it cannot be loaded, after saying so.
+; Does:  LOADs a module's file (the modules' prefix + "conv.r.NAME" or
+;        "conv.w.NAME") from the modules' drive into its area.
+; Wants: mod_kind, mod_format; mod_device, mod_prefix.
+; Gives: Carry clear when loaded; carry set, after saying so, if it
+;        cannot be.
 !zone load_module_file
 load_module_file
         jsr dos_text_clear      ; build prefix + name
@@ -1556,7 +1649,9 @@ load_module_file
         sec                     ; report: not loaded
         rts
 
-; Add the module's name to the text for the drive ("conv.r.ascii").
+; Does:  Adds a module's name to dos_text ("conv.r.ascii").
+; Wants: mod_kind, mod_format.
+; Gives: The name added.
 !zone module_name_text
 module_name_text
         ldx #<s_module
@@ -1576,7 +1671,9 @@ module_name_text
         tax
         jmp dos_text_add_string ; the format's name (and return from there)
 
-; Print the module's name.
+; Does:  Prints a module's name.
+; Wants: mod_kind, mod_format.
+; Gives: The name on the screen; dos_text used.
 !zone print_module_name
 print_module_name
         jsr dos_text_clear      ; build it
@@ -1592,7 +1689,9 @@ print_module_name
         bne .next_char          ; the next one
 .done   rts
 
-; Print A as a decimal number.
+; Does:  Prints a number 0 to 255 in decimal.
+; Wants: A = the number.
+; Gives: It on the screen; number used up.
 print_number_a
         sta number
         lda #0                  ; (as wide as it is)
@@ -1600,10 +1699,13 @@ print_number_a
         sta number+2
         jmp print_number        ; print it (and return from there)
 
-; Ask where the modules are: a drive and/or a place ("#9", "//tools/:",
-; "#9 3:"). Returns with carry set for the back-arrow or an empty line.
-; The answer is kept under the KERNAL until the C64 is switched off, so
-; the next run of CONV finds the modules there.
+; Does:  Asks where the modules are: a drive and/or a place ("#9",
+;        "//tools/:", "#9 3:"). The answer is kept under the KERNAL until
+;        the C64 is switched off, so the next run of CONV finds the modules
+;        there.
+; Wants: Nothing.
+; Gives: Carry clear and mod_device, mod_prefix set (and kept); carry set
+;        for the back-arrow or an empty line.
 !zone ask_module_place
 ask_module_place
         ; ask until a place is given
@@ -1650,9 +1752,12 @@ ask_module_place
         sec                     ; report: none
         rts
 
-; Take the modules' place from the RAM under the KERNAL if it is there
-; (its magic and sum are right); otherwise the drive CONV came from, in
-; its current folder or partition.
+; Does:  Takes the modules' place from the RAM under the KERNAL
+;        (MODULE_PLACE) if it is there (its magic and sum are right);
+;        otherwise the drive CONV came from, in its current folder or
+;        partition.
+; Wants: device.
+; Gives: mod_device, mod_prefix, mod_prefix_len.
 !zone module_place_load
 module_place_load
         sei                     ; no interrupts while the KERNAL is away
@@ -1694,7 +1799,10 @@ module_place_load
         sta mod_prefix_len
         rts
 
-; Keep the modules' place in the RAM under the KERNAL.
+; Does:  Keeps the modules' place in the RAM under the KERNAL, with a magic
+;        and a sum.
+; Wants: mod_device, mod_prefix, mod_prefix_len.
+; Gives: The block written.
 !zone module_place_save
 module_place_save
         ldx #MODULE_MAGIC_LEN-1
@@ -1728,7 +1836,10 @@ module_place_save
         cli
         rts
 
-; The sum of the block's bytes before the last, in A.
+; Does:  Works out the sum of the modules' place block's bytes before the
+;        last.
+; Wants: mod_block.
+; Gives: A = the sum.
 !zone module_place_sum
 module_place_sum
         lda #0

@@ -44,8 +44,11 @@ SCREEN_BIT_5    = %00100000
         !word emit, program_vars_end ; made for this CONV
         jmp speedscript_reader  ; read all of the source
 
-; Read SpeedScript: after the load address, screen codes; RETCHAR ends a
-; line; bit 7 marks a format command, given as reversed characters.
+; Does:  The reader for SpeedScript: after the load address, screen codes;
+;        RETCHAR ends a line; bit 7 marks a format command, given as
+;        reversed characters.
+; Wants: The source open (in_byte).
+; Gives: The text emitted as PETSCII, to the end of the file.
 !zone speedscript_reader
 speedscript_reader
         jsr in_byte             ; the load address: dropped
@@ -84,7 +87,10 @@ speedscript_reader
         jmp reverse_ends        ; a format command ends with the file (and return)
 .done   rts
 
-; SpeedScript's screen code in A (0-127) -> PETSCII (as its INTOAS).
+; Does:  Turns one of SpeedScript's screen codes into PETSCII (as its
+;        INTOAS does).
+; Wants: A = the screen code (0-127).
+; Gives: A = the PETSCII code.
 !zone screen_to_pet
 screen_to_pet
 .code   = rd_work               ; the screen code
@@ -121,8 +127,9 @@ module_end = rd_work+2
         jmp speedscript_start   ; the start of the file (each pass)
         jmp do_nothing          ; its end
 
-; Write SpeedScript: the load address, then a screen code for each
-; character (RETCHAR for RETURN; reversed ones are format commands).
+; Does:  The start of a SpeedScript file: the load address.
+; Wants: Nothing.
+; Gives: The address written; out_rvs = 0, ss_count = 0.
 speedscript_start
         lda #0                  ; no format command, nothing written yet
         sta out_rvs
@@ -133,6 +140,10 @@ speedscript_start
         lda #>SS_LOAD
         jmp out_byte            ; and high byte (and return from there)
 
+; Does:  The writer for SpeedScript: a screen code for each character
+;        (RETCHAR for RETURN; reversed ones are format commands).
+; Wants: A = a PETSCII character; out_rvs.
+; Gives: Its screen code written (see speedscript_out).
 !zone speedscript_writer
 speedscript_writer
         cmp #PET_RETURN
@@ -183,8 +194,10 @@ speedscript_writer
         jmp speedscript_out     ; (and return from there)
 .drop   rts
 
-; Write a screen code, and stop if the text has grown too big for
-; SpeedScript.
+; Does:  Writes a screen code, and stops the program if the text has grown
+;        too big for SpeedScript (SS_MAX).
+; Wants: A = the screen code; ss_count.
+; Gives: It written; ss_count one more.
 !zone speedscript_out
 speedscript_out
         jsr out_byte            ; write it
@@ -203,8 +216,10 @@ speedscript_out
         jsr print               ; say so
         jmp quit                ; and leave (conv.tmp is deleted)
 
-; The usual code of a PETSCII character: $60-$7f are $c0-$df again,
-; $e0-$fe are $a0-$be, and pi ($ff) is $de.
+; Does:  Gives a PETSCII character's usual code: $60-$7f are $c0-$df
+;        again, $e0-$fe are $a0-$be, and pi ($ff) is $de.
+; Wants: A = the character.
+; Gives: A = its usual code.
 !zone norm_pet
 norm_pet
         cmp #PET_GRAPHIC_RANGE

@@ -36,8 +36,10 @@ CPM_RECORD      = 128
         !word emit, program_vars_end ; made for this CONV
         jmp cpm_reader          ; read all of the source
 
-; Read CP/M text: ASCII (bit 7 cleared: WordStar sets it on some
-; characters) up to the first ^Z.
+; Does:  The reader for CP/M text: ASCII (bit 7 cleared: WordStar sets it
+;        on some characters) up to the first ^Z, through text_in.
+; Wants: The source open (in_byte).
+; Gives: The text emitted as PETSCII, up to ^Z or the end of the file.
 !zone cpm_reader
 cpm_reader
         ; one byte after another until the file or the text ends
@@ -60,7 +62,9 @@ module_end = module_code_end
         jmp do_nothing          ; the start of the file (each pass)
         jmp cpm_end             ; its end
 
-; Write CP/M text: ASCII with CR LF line ends.
+; Does:  The writer for CP/M text: ASCII with CR LF line ends.
+; Wants: A = a PETSCII character.
+; Gives: Its bytes written (see out_byte).
 !zone cpm_writer
 cpm_writer
         cmp #PET_RETURN
@@ -76,7 +80,10 @@ cpm_writer
         jmp out_byte            ; the character (and return from there)
 .done   rts
 
-; The end of a CP/M file: ^Z, then ^Z to the end of its 128-byte record.
+; Does:  The end of a CP/M file: ^Z, then ^Z to the end of its 128-byte
+;        record.
+; Wants: total_bytes.
+; Gives: The padding written.
 !zone cpm_end
 cpm_end
         ; ^Z, then ^Z until the file is whole records

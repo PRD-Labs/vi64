@@ -26,8 +26,13 @@
 ; table (the _via_table names); without an REU those pages are record
 ; cache.
 ;======================================================================
-; Called once at the start: is there an REU, and is the REU code still
-; in place? Sets the record cache's place and size to match.
+; Does:  Called once at the start: is there an REU, and is the REU code
+;        still in place (not used as cache by an earlier run without an
+;        REU)? Sets the record cache's place and size to match, and sets
+;        the REU up if there is one.
+; Wants: Nothing (the REU code area as the last run left it).
+; Gives: cache_base, cache_slots; reu_on = 1 with a usable REU;
+;        reu_needs_reload = 1 if there is an REU but its code is gone.
 !zone reu_setup
 reu_setup
         lda #>CACHE_AREA        ; without an REU, the whole area is cache
@@ -74,7 +79,9 @@ reu_setup
         sta reu_needs_reload
 .done   rts
 
-; Do record writes go to the REU's write cache? Carry set if they do.
+; Does:  Tells whether record writes go to the REU's write cache.
+; Wants: reu_on, write_bypass (not 0 while the cache is built).
+; Gives: Carry set if they do, clear if they go straight to the drive.
 !zone reu_routed
 reu_routed
         clc                     ; no,
@@ -85,8 +92,9 @@ reu_routed
         sec                     ; yes
 .done   rts
 
-; Read record rec_no into memory at io_ptr (RECORD_LEN bytes): from the
-; REU if it has it, else from the drive.
+; Does:  Reads a record: from the REU if it has it, else from the drive.
+; Wants: rec_no = the record; io_ptr = where to put its RECORD_LEN bytes.
+; Gives: The record at io_ptr; carry set on an error (see rel_read).
 !zone rec_io
 rec_read
         lda reu_on
@@ -94,10 +102,13 @@ rec_read
         jmp reu_read_via_table  ; with an REU (returning from there)
 .from_disk
         jmp rel_read            ; from the drive (returning from there)
-; Write record rec_no (write_len bytes at io_ptr): to the REU's write
-; cache, or to the drive (and then into the REU's read cache, if there
-; is an REU). Without an REU, the first record written after the cache
-; on disk was clean marks it not clean first.
+
+; Does:  Writes a record: to the REU's write cache, or to the drive (and
+;        then into the REU's read cache, if there is an REU). Without an
+;        REU, the first record written after the cache on disk was clean
+;        marks it not clean first.
+; Wants: rec_no = the record; io_ptr = its bytes, write_len = how many.
+; Gives: Carry set on an error (see rel_write); disk_clean = 0.
 rec_write
         lda reu_on
         beq .to_disk            ; no REU: to the drive
@@ -122,8 +133,10 @@ rec_write
         sta io_ptr
 .write  jmp rel_write           ; to the drive (returning from there)
 
-; Bring the cache on disk fully up to date (with an REU: write out all
-; the records waiting in it too). Returns with carry set on an error.
+; Does:  Brings the cache on disk fully up to date (with an REU: writes
+;        out all the records waiting in it too).
+; Wants: An open cache file.
+; Gives: Carry set on an error.
 !zone sync_all
 sync_all
         jsr reu_routed          ; do writes wait in the REU?
@@ -131,9 +144,13 @@ sync_all
         jmp sync                ; no: a sync is all (returning from there)
 .drain  jmp drain_all_via_table ; sync, and empty the REU's queue (returning from there)
 
-; Background work while the editor waits for a key: call the routine at
-; X/Y, then redraw the header. The key wait was interrupted, so the work
-; bytes it may be using are kept on the stack meanwhile.
+; Does:  Runs a piece of background work while the editor waits for a
+;        key, then redraws the header. The zero page work bytes the key
+;        wait may be using (line_no up to scratch6) are kept on the stack
+;        meanwhile.
+; Wants: X/Y = the routine to run (low/high).
+; Gives: Whatever the routine does; the header redrawn. idle_routine
+;        changed.
 !zone idle_run
 idle_run
 .first_work_byte = line_no      ; the zero page bytes kept: line_no
@@ -161,8 +178,10 @@ idle_run
         rts
 .call   jmp (idle_routine)      ; (its rts returns to idle_run)
 
-; Forget the records waiting in the REU (the cache file is being built
-; again).
+; Does:  Forgets the records waiting in the REU's write cache (the cache
+;        file is being built again).
+; Wants: reu_on.
+; Gives: An empty write cache (nothing without an REU).
 !zone reu_discard
 reu_discard
         lda reu_on

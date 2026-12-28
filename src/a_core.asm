@@ -576,8 +576,12 @@ basic_line_end
 ;======================================================================
 ; entry / exit
 ;======================================================================
-; Start vi64 (BASIC's SYS jumps here): save what BASIC needs back, set
-; up the machine for editing, and go on to the start-up screen.
+; Does:  Starts vi64 (BASIC's SYS jumps here): saves what BASIC needs
+;        back, sets up the machine for editing, and goes on to the
+;        start-up screen.
+; Wants: To be called by BASIC's SYS, with the stack as BASIC left it.
+;        LAST_DEVICE = the drive vi64 was loaded from.
+; Gives: Does not return: it goes on to start_screen.
 !zone start
 start   ldx #ZP_SAVE_START
         ; save zero page $02-$8f (BASIC's and the KERNAL's) byte by byte
@@ -658,10 +662,16 @@ start   ldx #ZP_SAVE_START
         jsr screen_init         ; lower case, clear screen, colours
         jmp start_screen        ; on to the start-up screen
 
-; The RESTORE key's interrupt: ignored while editing.
+; Does:  Handles the RESTORE key's interrupt: ignores it while editing.
+; Wants: To be the NMI vector (start puts it there).
+; Gives: Nothing: returns from the interrupt.
 ignore_nmi rti
 
-; Leave to BASIC: close the files, and put back everything start changed.
+; Does:  Leaves vi64 for BASIC: closes the files and puts back everything
+;        start changed (zero page, vectors, key repeat, memory set-up).
+; Wants: The saved_ values and zero_page_save that start filled in.
+; Gives: Does not come back: it returns to BASIC with the stack as BASIC
+;        left it.
 !zone exit_to_basic
 exit_to_basic
         jsr close_all           ; close every file
@@ -694,7 +704,9 @@ exit_to_basic
 ;======================================================================
 ; tables
 ;======================================================================
-; Work out where each screen row starts (row_addr_low/high).
+; Does:  Works out where each screen row starts.
+; Wants: Nothing.
+; Gives: row_addr_low/row_addr_high, one entry per screen row.
 !zone init_row_table
 init_row_table
 .row_addr = scratch0            ; the start of the row (two bytes)
@@ -721,8 +733,10 @@ init_row_table
         bne .next_row           ; more rows to go
         rts
 
-; Turn the PETSCII code in A into the screen code that shows it; control
-; codes are shown as reversed characters. (X and Y are kept.)
+; Does:  Turns a PETSCII code into the screen code that shows it; control
+;        codes are shown as reversed characters.
+; Wants: A = the PETSCII code.
+; Gives: A = the screen code. X and Y are kept.
 !zone petscii_to_screen
 petscii_to_screen
         cmp #PET_FIRST_VISIBLE
@@ -763,8 +777,10 @@ petscii_to_screen
 ;======================================================================
 ; screen
 ;======================================================================
-; Lower/upper case, a clear screen, and the whole colour memory in the
-; KERNAL's text colour.
+; Does:  Sets lower/upper case, clears the screen and colours the whole
+;        colour memory in the KERNAL's text colour.
+; Wants: TEXT_COLOR, the KERNAL's text colour.
+; Gives: A clear screen. A and X are changed.
 !zone screen_init
 screen_init
         lda #PET_LOWER_CASE
@@ -783,8 +799,12 @@ screen_init
         bne .color_cell         ; until all 256 places of each quarter are done
         rts
 
-; Draw text row X (0 to TEXT_ROWS-1): the line it shows, from left_col,
-; padded with blanks; rows past the end of the file show the "~" mark.
+; Does:  Draws one text row: the line it shows from left_col, padded with
+;        blanks; a row past the end of the file shows the "~" mark.
+; Wants: X = the text row (0 to TEXT_ROWS-1); top_line, left_col,
+;        total_lines; the line index (line_ptr finds the line's record).
+; Gives: The row on the screen. line_no = the row's line; screen_ptr,
+;        entry_ptr, rec_ptr changed.
 !zone draw_row
 draw_row
 .shown_len = scratch2           ; how many characters of the line are shown
@@ -849,7 +869,9 @@ draw_row
         bne .pad_cell           ; next place
 .done   rts
 
-; Draw the text rows from redraw_from down to the last.
+; Does:  Draws the text rows from redraw_from down to the last.
+; Wants: redraw_from = the first row to draw (TEXT_ROWS or more: none).
+; Gives: The rows on the screen (see draw_row).
 !zone draw_rows
 draw_rows
         ldx redraw_from
@@ -864,8 +886,12 @@ draw_rows
         bne .next_row           ; on to the next
 .done   rts
 
-; Redraw whatever is waiting to be drawn, then the header and the status
-; line.
+; Does:  Redraws whatever is waiting to be drawn (the rows from
+;        redraw_from, the cursor's row), then the header and the status
+;        line.
+; Wants: redraw_from (NO_REDRAW: no run of rows), redraw_cursor (not 0:
+;        the cursor's row), cursor_line, top_line.
+; Gives: An up-to-date screen; redraw_from = NO_REDRAW, redraw_cursor = 0.
 !zone refresh
 refresh lda redraw_from
         cmp #NO_REDRAW
@@ -888,10 +914,15 @@ refresh lda redraw_from
 .status jsr draw_header         ; the header
         jmp draw_status         ; and the status line (returning from there)
 
-; Draw the status line: the message, or the mode (insert/replace), and on
-; the right the ruler "line,column" with the markers "+" (modified) and
-; "j" (the line has no RETURN), and "N left" (lines that can still be
-; added) when there is room.
+; Does:  Draws the status line: the message, or the mode (insert or
+;        replace); on the right the ruler "line,column" with the markers
+;        "+" (modified) and "j" (the line has no RETURN), and "N left"
+;        (lines that can still be added) when there is room.
+; Wants: message_len/message_buf, mode, no_ruler (not 0: no ruler, for
+;        progress messages), cursor_line, cursor_col, LINE_BUF (the
+;        cursor's line), modified, total_lines.
+; Gives: The status line on the screen; status_used = the width of the
+;        message or mode.
 !zone draw_status
 draw_status
 .ruler_len   = scratch3         ; the ruler's length, once it is built
@@ -1053,10 +1084,14 @@ draw_status
 s_left_screen
         !scr " left"            ; in screen codes
 
-; The top row, reversed. Left: free blocks on the disk ("664 free") and
-; the file name. Right: "reu n" (with an REU: free write slots) and
-; "ram nn%", nn = the share of the line index in use (lines / MAX_LINES,
-; rounded up): the index is the part of the RAM that grows with the file.
+; Does:  Draws the top row, reversed. Left: the free blocks on the disk
+;        ("664 free") and the file name. Right: "reu n" (with an REU: free
+;        write slots) and "ram nn%", nn = the share of the line index in
+;        use (lines / MAX_LINES, rounded up): the index is the part of the
+;        RAM that grows with the file. Nothing without a file.
+; Wants: have_file, reu_on, free_state/free_blocks, file_name and
+;        file_name_len, total_lines.
+; Gives: The header row on the screen; header_buf/header_len used.
 !zone draw_header
 draw_header
         lda have_file
@@ -1129,8 +1164,11 @@ draw_header
         jmp header_out          ; (returning from there)
 .done   rts
 
-; Show the header_len characters of header_buf on the header row, reversed,
-; from column Y up to (not including) column A.
+; Does:  Shows the characters of header_buf on the header row, reversed.
+; Wants: header_buf/header_len = the characters; Y = the first column,
+;        A = the column to stop before.
+; Gives: The characters on the screen (as many as fit); Y = the column
+;        after the last one shown.
 !zone header_out
 header_out
         sta header_end_col
@@ -1150,14 +1188,18 @@ header_out
         bne .next_char          ; on to the next character
 .done   rts
 
-; Add the character in A to header_buf.
+; Does:  Adds a character to header_buf.
+; Wants: A = the character; header_len = the characters there so far.
+; Gives: header_len one more. X is changed; A and Y are kept.
 header_add_char
         ldx header_len
         sta header_buf,x
         inc header_len
         rts
 
-; Add the 0-terminated text at X/Y to header_buf.
+; Does:  Adds a 0-terminated text to header_buf.
+; Wants: X/Y = the text's address (low/high).
+; Gives: header_buf/header_len with the text added; text_ptr changed.
 !zone header_add_string
 header_add_string
         stx text_ptr
@@ -1172,7 +1214,9 @@ header_add_string
         bne .next_char          ; on to the next
 .done   rts
 
-; Add the number in "number" to header_buf, in decimal.
+; Does:  Adds a number to header_buf, in decimal.
+; Wants: number = the number (two bytes; it is used up).
+; Gives: header_buf/header_len with the digits added.
 !zone header_add_number
 header_add_number
         jsr number_to_text      ; as text
@@ -1186,9 +1230,12 @@ header_add_number
         bne .next_digit         ; more digits to add
         rts
 
-; ram_percent = the share of the line index in use, in percent, rounded
-; up: (total_lines * 100 + MAX_LINES - 1) / MAX_LINES. Worked out again only
-; when total_lines has changed.
+; Does:  Works out the share of the line index in use, in percent,
+;        rounded up: (total_lines * 100 + MAX_LINES - 1) / MAX_LINES; only
+;        again when total_lines has changed.
+; Wants: total_lines; percent_lines = the line count it was last worked
+;        out for.
+; Gives: ram_percent; percent_lines = total_lines.
 !zone calc_ram_percent
 calc_ram_percent
 .difference = scratch3          ; percent_acc - MAX_LINES (low two bytes)
@@ -1248,8 +1295,9 @@ calc_ram_percent
         stx ram_percent
 .done   rts
 
-; Turn "number" (0 to 65535) into decimal text: number_text, number_len.
-; The number is used up.
+; Does:  Turns a number into decimal text, without leading zeros.
+; Wants: number = the number, 0 to 65535 (two bytes; it is used up).
+; Gives: number_text = the digits (PETSCII), number_len = how many.
 !zone number_to_text
 number_to_text
 .digit_seen = scratch4          ; a digit other than a leading 0 was stored
@@ -1301,8 +1349,11 @@ powers_of_ten_low
 powers_of_ten_high
         !byte >10000, >1000, >100, >10
 
-; Print the 0-terminated PETSCII text at X/Y on the screen, at row
-; print_row, column print_col.
+; Does:  Prints a 0-terminated PETSCII text straight to the screen.
+; Wants: X/Y = the text's address (low/high); print_row, print_col =
+;        where it goes.
+; Gives: The text on the screen; Y = its length; text_ptr = the text,
+;        screen_ptr = its place on the screen.
 !zone print_at
 print_at
         stx text_ptr
@@ -1326,7 +1377,10 @@ print_at
         bne .next_char          ; on to the next character
 .done   rts
 
-; Point cursor_ptr at the cursor's place on the screen.
+; Does:  Points cursor_ptr at the cursor's place on the screen.
+; Wants: cursor_line, top_line, cursor_col, left_col (the cursor must be
+;        on the screen).
+; Gives: cursor_ptr. A and X are changed.
 !zone cursor_to_text
 cursor_to_text
         sec                     ; the cursor's text row
@@ -1347,12 +1401,19 @@ cursor_to_text
 ;======================================================================
 ; messages (status line)
 ;======================================================================
-; message_set: make the 0-terminated text at X/Y the status message;
-; message_add: add it to the message. Text that does not fit is dropped.
+; Does:  Makes a 0-terminated text the status message (what does not fit
+;        is dropped); it goes on into message_add.
+; Wants: X/Y = the text's address (low/high).
+; Gives: message_buf/message_len = the text.
 !zone message
 message_set
         lda #0
         sta message_len
+
+; Does:  Adds a 0-terminated text to the status message (what does not
+;        fit is dropped).
+; Wants: X/Y = the text's address (low/high); message_buf/message_len.
+; Gives: The text added to message_buf/message_len; text_ptr changed.
 message_add
         stx text_ptr
         sty text_ptr+1
@@ -1370,7 +1431,9 @@ message_add
         bne .next_char          ; on to the next character
 .done   rts                     ; (message_add_number ends here too)
 
-; Add "number" to the message, in decimal.
+; Does:  Adds a number to the status message, in decimal.
+; Wants: number = the number (two bytes; it is used up).
+; Gives: The digits added to message_buf/message_len.
 message_add_number
         jsr number_to_text      ; as text
         ldy #0
@@ -1383,7 +1446,10 @@ message_add_number
         iny
         bne .next_digit         ; on to the next digit
 
-; Add the character in A to the message (dropped if the message is full).
+; Does:  Adds a character to the status message (dropped if the message
+;        is full).
+; Wants: A = the character.
+; Gives: message_buf/message_len with it added. X is changed; Y is kept.
 message_add_char
         ldx message_len
         cpx #MESSAGE_MAX
@@ -1392,7 +1458,9 @@ message_add_char
         inc message_len
 .full   rts
 
-; Add the file name, in quotes, to the message.
+; Does:  Adds the file name, in quotes, to the status message.
+; Wants: file_name and file_name_len.
+; Gives: message_buf/message_len with the quoted name added.
 message_add_file_name
         lda #PET_QUOTE
         jsr message_add_char    ; the opening quote
@@ -1409,12 +1477,18 @@ message_add_file_name
         lda #PET_QUOTE
         jmp message_add_char    ; the closing quote (returning from there)
 
-; Show the text at X/Y as the message right away, without the ruler (for
-; progress messages during long work); message_show shows the message
-; there is.
+; Does:  Makes a text the status message and shows it at once, without
+;        the ruler (for progress messages during long work); it goes on
+;        into message_show.
+; Wants: X/Y = the 0-terminated text's address (low/high).
+; Gives: The message on the status line.
 !zone message_now
 message_now
         jsr message_set         ; make it the message
+
+; Does:  Shows the status message as it is, at once, without the ruler.
+; Wants: message_buf/message_len.
+; Gives: The message on the status line; no_ruler = 0 again.
 message_show
         lda #1                  ; no ruler
         sta no_ruler
@@ -1423,7 +1497,9 @@ message_show
         sta no_ruler
         rts
 
-; Make the drive's last status text the message.
+; Does:  Makes the drive's last status text the status message.
+; Wants: drive_status/drive_status_len (as read from the drive).
+; Gives: message_buf/message_len = that text.
 !zone message_drive_status
 message_drive_status
         lda #0
@@ -1442,11 +1518,14 @@ message_drive_status
 ;======================================================================
 ; keyboard
 ;======================================================================
-; Return the next key in A: a key pushed back by get_literal, else a key
-; queued for replay (by '.' or a counted insert), else the keyboard, with
-; a blinking cursor at cursor_ptr. While no key comes, background work
-; runs once the user has paused for 2 seconds. Keys are recorded for '.'
-; while recording is on.
+; Does:  Gets the next key: a key pushed back by get_literal, else a key
+;        queued for replay (by "." or a counted insert), else the keyboard,
+;        with a blinking cursor. While no key comes, background work runs
+;        once the user has paused for 2 seconds. Keys are recorded for "."
+;        while recording is on.
+; Wants: cursor_ptr = the cursor's place on the screen; pushed_back_key,
+;        key_queue/key_queue_len/key_queue_pos, recording.
+; Gives: A = the key; added to dot_keys if recording (and there is room).
 !zone get_key
 get_key
 .key = scratch7                 ; the key, while the cursor is put away
@@ -1527,7 +1606,9 @@ get_key
         inc dot_keys_len
 .done   rts
 
-; Add the key in A to the replay queue (dropped if the queue is full).
+; Does:  Adds a key to the replay queue (dropped if the queue is full).
+; Wants: A = the key.
+; Gives: key_queue/key_queue_len with the key added. X is changed.
 !zone key_queue_add
 key_queue_add
         ldx key_queue_pos
@@ -1543,10 +1624,12 @@ key_queue_add
         inc key_queue_len
 .done   rts
 
-; Read a character given literally after CTRL+V: the next key as it is,
-; or up to three decimal digits (CTRL+V 065), or "x" and up to two hex
-; digits (CTRL+V x41). A key that ends the number early is pushed back
-; and read again. Returns the character in A.
+; Does:  Reads a character given literally after CTRL+V: the next key as
+;        it is, or up to three decimal digits (CTRL+V 065), or "x" and up
+;        to two hex digits (CTRL+V x41). A key that ends the number early
+;        is pushed back, to be read again.
+; Wants: Nothing (it reads the keys with get_key).
+; Gives: A = the character; pushed_back_key = a key to read again, if any.
 !zone get_literal
 get_literal
 .digit      = scratch3          ; the digit's value
@@ -1617,7 +1700,9 @@ get_literal
         lda literal_value
         rts
 
-; Returns with carry set if A is a digit 0 to 9.
+; Does:  Tells whether a character is a decimal digit.
+; Wants: A = the character.
+; Gives: Carry set if A is a digit 0 to 9, else clear. A is kept.
 !zone is_digit
 is_digit
         cmp #PET_ZERO
@@ -1629,8 +1714,10 @@ is_digit
 .not_digit    clc               ; report: not a digit
         rts
 
-; Turn the hex digit in A (0-9, a-f) into its value. Returns with carry
-; set if A is not a hex digit (A unchanged).
+; Does:  Turns a hex digit into its value.
+; Wants: A = the character (0-9, a-f).
+; Gives: Carry clear and A = the value (0 to 15), or carry set (and A
+;        unchanged) if it is not a hex digit.
 !zone hex_value
 hex_value
         cmp #PET_ZERO

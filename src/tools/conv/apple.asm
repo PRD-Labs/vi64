@@ -35,7 +35,10 @@ APPLE_HIGH      = %10000000
         !word emit, program_vars_end ; made for this CONV
         jmp apple_reader        ; read all of the source
 
-; Read Apple II text: ASCII with bit 7 set (DOS 3.3) or clear (ProDOS).
+; Does:  The reader for Apple II text: ASCII with bit 7 set (DOS 3.3) or
+;        clear (ProDOS), through text_in.
+; Wants: The source open (in_byte).
+; Gives: The text emitted as PETSCII, to the end of the file.
 !zone apple_reader
 apple_reader
         ; one byte after another until the file ends
@@ -56,7 +59,10 @@ module_end = module_code_end
         jmp do_nothing          ; the start of the file (each pass)
         jmp do_nothing          ; its end
 
-; Write Apple II text: ASCII with CR line ends, bit 7 set for DOS 3.3.
+; Does:  The writer for Apple II text: ASCII with CR line ends, bit 7 set
+;        for DOS 3.3; what ASCII lacks is dropped.
+; Wants: A = a PETSCII character; out_option (DOS 3.3 or ProDOS).
+; Gives: Its byte written (see out_byte).
 !zone apple_writer
 apple_writer
         cmp #PET_RETURN

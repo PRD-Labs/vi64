@@ -54,7 +54,11 @@ HELP_ROW     = 23               ; the keys: rows 23-24
 FIND_ROWS_UP = 10               ; a word found is shown this far down the list
 INPUT_ROW_MAX= 24               ; the longest answer on the message row
 
-; Browse and edit, a letter at a time.
+; Does:  DICT's start (the SYS lands here): asks for the dictionary's
+;        place, then shows a letter's words to browse and edit, a letter at
+;        a time, acting on each key.
+; Wants: To be started from BASIC.
+; Gives: Does not return to a caller: it ends through quit, back to BASIC.
 !zone main
 main    jsr start_up            ; variables, screen, drive
         jsr dict_start          ; the dictionary's routines, the REU
@@ -99,8 +103,10 @@ main    jsr start_up            ; variables, screen, drive
         jsr do_key              ; act on it
         jmp .next_key           ; and wait for the next
 
-; Act on the key in A: call its routine from the table (other keys do
-; nothing).
+; Does:  Acts on a key: calls its routine from the table (other keys do
+;        nothing).
+; Wants: A = the key.
+; Gives: Whatever the routine does.
 !zone do_key
 do_key  ldx #0
         ; find the key in the table of keys
@@ -132,10 +138,15 @@ key_actions_high
         !byte >(key_find-1), >(key_add-1), >(key_change-1), >(key_delete-1), >(key_letter-1)
         !byte >(key_quit-1), >(key_quit-1), >(key_quit-1)
 
-; Tidy up before going back to BASIC (called by quit): BASIC's ROM back.
+; Does:  Tidies up before going back to BASIC (called by quit): BASIC's ROM
+;        back.
+; Wants: Nothing.
+; Gives: As dict_end.
 cleanup jmp dict_end            ; (returning from there)
 
-; Wait for a key; A = the key.
+; Does:  Waits for a key.
+; Wants: Nothing.
+; Gives: A = the key.
 !zone wait_key
 wait_key
         ; poll the keyboard until a key arrives
@@ -147,7 +158,10 @@ wait_key
 ;---------------------------------------------------------------- keys
 ; Each routine returns to the key loop.
 
-; Cursor down: the next word.
+; Does:  The cursor-down key: the cursor to the next word. (Each key's
+;        routine returns to the key loop.)
+; Wants: cursor, word_count.
+; Gives: cursor one on; the list shown.
 !zone key_down
 key_down
         lda cursor              ; is there a word after it?
@@ -165,7 +179,9 @@ key_down
 .moved  jsr show_cursor_moved   ; show it
 .done   rts                     ; (the next key)
 
-; Cursor up: the word before.
+; Does:  The cursor-up key: the cursor to the word before.
+; Wants: cursor.
+; Gives: cursor one back; the list shown.
 !zone key_up
 key_up  lda cursor
         ora cursor+1
@@ -178,7 +194,9 @@ key_up  lda cursor
         jsr show_cursor_moved   ; show it
 .done   rts                     ; (the next key)
 
-; +: a page on.
+; Does:  The + key: a page on (the cursor and the top).
+; Wants: cursor, top, word_count.
+; Gives: cursor and top moved; the list shown.
 !zone key_page_down
 key_page_down
         clc                     ; the cursor and the top a page on
@@ -197,7 +215,9 @@ key_page_down
         jsr show_cursor_moved   ; show it
         rts                     ; (the next key)
 
-; -: a page back.
+; Does:  The - key: a page back (or to the first word).
+; Wants: cursor, top.
+; Gives: cursor and top moved; the list shown.
 !zone key_page_up
 key_page_up
         sec                     ; the cursor a page back, or to the first
@@ -227,7 +247,9 @@ key_page_up
         jsr show_cursor_moved   ; show it
         rts                     ; (the next key)
 
-; HOME: the first word.
+; Does:  The HOME key: the first word.
+; Wants: Nothing.
+; Gives: cursor = top = 0; the list shown.
 key_home
         lda #0
         sta cursor
@@ -237,8 +259,11 @@ key_home
         jsr show_cursor_moved   ; show it
         rts                     ; (the next key)
 
-; /: find the first word that starts with what is typed (or comes after
-; it), in its letter.
+; Does:  The / key: finds the first word that starts with what is typed
+;        (or comes after it), in its letter (switching letters if need be).
+; Wants: The list.
+; Gives: The cursor on it; a message if it is not a word or the letter
+;        cannot be shown.
 !zone key_find
 key_find
         ldx #<m_find
@@ -272,7 +297,9 @@ key_find
 .not_word
         jmp word_refused        ; say what a word is (and on to the next key)
 
-; a: add a word.
+; Does:  The a key: adds a typed word (to its letter) and shows it.
+; Wants: The list.
+; Gives: As add_word; a message if it is not a word.
 !zone key_add
 key_add ldx #<m_add
         ldy #>m_add
@@ -285,7 +312,10 @@ key_add ldx #<m_add
 .not_word
         jmp word_refused        ; say what a word is (and on to the next key)
 
-; c: change the word at the cursor.
+; Does:  The c key: changes the word at the cursor (offered as it is):
+;        the old word goes, the new one is added.
+; Wants: The list; cursor.
+; Gives: The list changed and shown.
 !zone key_change
 key_change
         lda word_count
@@ -323,7 +353,9 @@ key_change
 .not_word
         jmp word_refused        ; say what a word is (and on to the next key)
 
-; d: remove the word at the cursor (after asking).
+; Does:  The d key: removes the word at the cursor, after asking.
+; Wants: The list; cursor.
+; Gives: The list changed and shown (if the answer is yes).
 !zone key_delete
 key_delete
         lda word_count
@@ -347,7 +379,10 @@ key_delete
 .redraw jsr draw_screen         ; show the list again
 .done   rts                     ; (the next key)
 
-; l: another letter.
+; Does:  The l key: shows another letter (the one shown is written first
+;        if it was changed).
+; Wants: The list.
+; Gives: The other letter's words shown.
 !zone key_letter
 key_letter
         ldx #<m_which_letter
@@ -365,9 +400,13 @@ key_letter
 .failed jmp show_failure        ; the screen, and why (returning from there)
 .done   rts                     ; (the next key)
 
-; q, the back-arrow, RUN/STOP: write the letter if it was changed, and
-; leave. If it cannot be written, the program goes on (the message says
-; why), and quitting again leaves without writing it.
+; Does:  The q, back-arrow and RUN/STOP keys: writes the letter if it was
+;        changed, and leaves. If it cannot be written, the program goes on
+;        (the message says why), and quitting again leaves without writing
+;        it.
+; Wants: quit_tried; list_changed.
+; Gives: Does not return, unless the letter could not be written (then
+;        quit_tried = 1).
 !zone key_quit
 key_quit
         lda quit_tried
@@ -384,9 +423,11 @@ key_quit
         jmp print               ; say so (returning from there)
 
 ;---------------------------------------------------------------- the list
-; Read the words of letter letter_no into the text area and make the
-; list. Returns with carry set, after a message, if they cannot be read
-; or are too many to show.
+; Does:  Reads a letter's words into the text area and makes the list.
+; Wants: letter_no; the dictionary's place.
+; Gives: Carry clear and the list (word_count; top = cursor = 0); carry
+;        set, after a message, if they cannot be read or are too many to
+;        show.
 !zone load_letter
 load_letter
         lda #0
@@ -480,11 +521,14 @@ load_letter
         sec                     ; report: not shown
         rts
 
-; Make the list from the words in the text area: each line is a word.
-; Letters become small letters; empty lines, lines longer than WORD_MAX
-; and doubles are dropped; the words go into the list in order. Any of
-; these marks the letter changed (it is written back tidy). Returns with
-; carry set if there are more than MAX_WORDS.
+; Does:  Makes the list from the words in the text area: each line is a
+;        word. Letters become small letters; empty lines, lines longer than
+;        WORD_MAX and doubles are dropped; the words go into the list in
+;        order. Any of these marks the letter changed (it is written back
+;        tidy).
+; Wants: text_start to text_end.
+; Gives: PTR_AREA = the words' addresses, word_count; carry set if there
+;        are more than MAX_WORDS.
 !zone build_list
 build_list
         lda #<text_start
@@ -583,15 +627,19 @@ build_list
 .next_line_far
         jmp .next_line          ; the next line
 
-; The letter has changes not yet written.
+; Does:  Notes that the letter has changes not yet written.
+; Wants: Nothing.
+; Gives: list_changed = 1.
 mark_changed
         lda #1
         sta list_changed
         rts
 
-; Find where the word in word_buf/word_len is, or would go, in the list:
-; search_pos = its place. Carry set if it is there, clear if not. The
-; last word is tried first (words read in order go after it).
+; Does:  Finds where a word is, or would go, in the list (a binary
+;        search; the last word is tried first, as words read in order go
+;        after it).
+; Wants: word_buf/word_len; the list.
+; Gives: search_pos = its place; carry set if it is there, clear if not.
 !zone find_word
 find_word
 .low  = scratch_word            ; the search's range: from here,
@@ -673,18 +721,26 @@ find_word
 .there  sec                     ; report: there
         rts
 
-; word_ptr = the address of word search_pos.
+; Does:  Finds the address of the word at search_pos.
+; Wants: search_pos.
+; Gives: As word_at.
 word_at_search
         lda search_pos
         ldx search_pos+1
         jmp word_at             ; (returning from there)
 
-; word_ptr = the address of the word at the cursor.
+; Does:  Finds the address of the word at the cursor (it goes on into
+;        word_at).
+; Wants: cursor.
+; Gives: As word_at.
 cursor_word
         lda cursor
         ldx cursor+1            ; (and on into word_at)
-; word_ptr = the address of word A/X (low/high); entry_ptr = its place in
-; the list.
+
+; Does:  Finds a word's address in the list.
+; Wants: A/X = the word's number (low/high).
+; Gives: word_ptr = the word's address; entry_ptr = its place in the
+;        list (PTR_AREA + 2 * the number).
 word_at asl                     ; PTR_AREA + 2 * the number
         sta entry_ptr
         txa
@@ -705,9 +761,11 @@ word_at asl                     ; PTR_AREA + 2 * the number
         sta word_ptr+1
         rts
 
-; Compare the word at word_ptr (ending with a RETURN) with the one in
-; word_buf/word_len, as cmp would: zero set if they are the same, carry
-; clear if the word at word_ptr comes first.
+; Does:  Compares a word of the list with another, as cmp would.
+; Wants: word_ptr = the list's word (ending with a RETURN);
+;        word_buf/word_len = the other.
+; Gives: Zero set if they are the same; carry clear if the list's word
+;        comes first.
 !zone compare_word
 compare_word
 .other = scratch_e              ; word_buf's character (a RETURN after its end)
@@ -728,8 +786,11 @@ compare_word
         bne .next               ; the next (always taken)
 .done   rts
 
-; Put the pointer in dst_ptr into the list at search_pos (the pointers
-; from there on move up one place).
+; Does:  Puts a word's pointer into the list (the pointers from there on
+;        move up one place).
+; Wants: dst_ptr = the pointer (the word's address); search_pos = its
+;        place.
+; Gives: The list one longer (word_count).
 !zone insert_pointer
 insert_pointer
 .count = scratch_long2          ; bytes to move
@@ -782,8 +843,10 @@ insert_pointer
         inc word_count+1
 .done   rts
 
-; Take the word at the cursor out of the list (the pointers after it
-; move down one place). The letter is changed.
+; Does:  Takes the word at the cursor out of the list (the pointers after
+;        it move down one place). The letter is changed.
+; Wants: cursor; the list.
+; Gives: word_count one less; list_changed = 1.
 !zone remove_at_cursor
 remove_at_cursor
 .count = scratch_long2          ; bytes to move
@@ -828,8 +891,10 @@ remove_at_cursor
         dec word_count
         rts
 
-; Keep the cursor on a word (the last, if it was past it), and the top
-; of the list where the cursor can be seen.
+; Does:  Keeps the cursor on a word (the last, if it was past it), and the
+;        top of the list where the cursor can be seen.
+; Wants: cursor, top, word_count.
+; Gives: cursor, top.
 !zone clamp_cursor
 clamp_cursor
         lda word_count
@@ -883,8 +948,10 @@ clamp_cursor
         sta top+1
 .done   rts
 
-; Add the word in word_buf/word_len to its letter (choosing that letter
-; first if it is another), and show it at the cursor.
+; Does:  Adds a word to its letter (choosing that letter first if it is
+;        another), and shows it at the cursor ("already there" if it is).
+; Wants: word_buf/word_len.
+; Gives: The list changed and shown; a message if it cannot be added.
 !zone add_word
 add_word
         jsr switch_to_word_letter ; its letter
@@ -942,10 +1009,13 @@ add_word
         jmp print               ; "too many words" (returning from there)
 .done   rts
 
-; Is there room for one more word of word_len characters (a pointer, and
-; its text and RETURN)? If the text area is full of removed words' text,
-; the letter is written and read again, which leaves only its words.
-; Returns with carry set if there is no room even so.
+; Does:  Makes sure there is room for one more word (a pointer, and its
+;        text and RETURN). If the text area is full of removed words'
+;        text, the letter is written and read again, which leaves only its
+;        words.
+; Wants: word_len; word_count; text_end.
+; Gives: Carry clear if there is room; carry set if there is none even
+;        so.
 !zone make_room
 make_room
         lda word_count          ; room for a pointer?
@@ -963,8 +1033,9 @@ make_room
         jsr text_fits           ; room now?
 .done   rts
 
-; Does a word of word_len characters and a RETURN fit in the text area?
-; Carry clear if it does.
+; Does:  Tells whether a word and its RETURN fit in the text area.
+; Wants: word_len; text_end.
+; Gives: Carry clear if it fits, set if not.
 !zone text_fits
 text_fits
         sec                     ; text_end + word_len + 1 <= TEXT_END?
@@ -977,15 +1048,20 @@ text_fits
         sbc #>(TEXT_END+1)
         rts                     ; carry clear: it fits
 
-; If the word in word_buf starts with another letter than the one shown,
-; write the letter shown (if changed) and read that one. Returns with
-; carry set, after a message, if that is not possible.
+; Does:  Shows the letter a word starts with, if it is not the one shown
+;        (it goes on into switch_letter).
+; Wants: word_buf.
+; Gives: As switch_letter.
 switch_to_word_letter
         lda word_buf
         sec
         sbc #PET_LETTER_A       ; (and on into switch_letter)
-; Show letter A (0 = a): write the letter shown first, if it was changed.
-; Returns with carry set, after a message, if that is not possible.
+
+; Does:  Shows a letter: the letter shown is written first, if it was
+;        changed.
+; Wants: A = the letter (0 = a); letter_no, list_loaded.
+; Gives: Carry clear and the letter's list; carry set, after a message, if
+;        that is not possible.
 !zone switch_letter
 switch_letter
         cmp letter_no
@@ -1022,10 +1098,13 @@ switch_letter
 .done   rts
 
 ;---------------------------------------------------------------- writing
-; Write the letter shown, if it was changed: to "dict.tmp" next to it,
-; which then replaces it (no words: its file is deleted). The REU's copy
-; is made on the way. Returns with carry set, after a message, if it
-; could not be written (the letter's file is then as it was).
+; Does:  Writes the letter shown, if it was changed: to "dict.tmp" next to
+;        it, which then replaces it (no words: its file is deleted). The
+;        REU's copy is made on the way.
+; Wants: list_loaded, list_changed; the list; the dictionary's place.
+; Gives: Carry clear (list_changed = 0) when written or nothing to do;
+;        carry set, after a message, if it could not be written (the
+;        letter's file is then as it was).
 !zone save_letter
 save_letter
         lda list_loaded
@@ -1152,8 +1231,10 @@ save_letter
         clc                     ; report: written
         rts
 
-; Write the byte in A to the file (CHKOUT is set), and gather it for the
-; REU: every 256 bytes go there together.
+; Does:  Writes a byte to the file (CHKOUT is set), and gathers it for the
+;        REU: every 256 bytes go there together.
+; Wants: A = the byte; stage_buf/stage_len; caching.
+; Gives: The byte written. X is changed; Y is kept.
 !zone put_byte
 put_byte
         jsr KERNAL_CHROUT       ; ROM: to the file
@@ -1170,7 +1251,9 @@ put_byte
 .done   rts
 .saved_y = scratch_f            ; (Y is kept for the caller)
 
-; Copy the gathered bytes to the REU (A of them; 0 means 256).
+; Does:  Copies the gathered bytes to the REU.
+; Wants: A = how many (0 means 256); stage_buf.
+; Gives: As cache_chunk.
 !zone stage_to_reu
 stage_to_reu
         sta read_count
@@ -1186,8 +1269,10 @@ stage_to_reu
         sta dst_ptr+1
         jmp cache_chunk         ; copy them (returning from there)
 
-; Delete the letter's file (its status does not matter: it may not be
-; there).
+; Does:  Deletes the letter's file (its status does not matter: it may not
+;        be there).
+; Wants: letter_no; the dictionary's place current.
+; Gives: A = the drive's status number.
 delete_letter_file
         jsr dos_text_clear      ; "S", the place, the letter
         lda #DOS_SCRATCH
@@ -1196,8 +1281,10 @@ delete_letter_file
         jsr add_letter_name     ; the letter
         jmp send_command        ; delete it (returning from there)
 
-; Delete the file whose name (ending with a 0) is at A/X, in the current
-; place (its status does not matter).
+; Does:  Deletes a file in the current place (its status does not
+;        matter).
+; Wants: A/X = the address of its name (low/high), ending with a 0.
+; Gives: A = the drive's status number.
 delete_named
         pha
         txa
@@ -1214,7 +1301,9 @@ delete_named
         jmp send_command        ; delete it (returning from there)
 
 ;---------------------------------------------------------------- the screen
-; Show the whole screen: the letter, the list, the keys.
+; Does:  Shows the whole screen: the letter, the list, the keys.
+; Wants: The list; letter_no.
+; Gives: The screen drawn.
 !zone draw_screen
 draw_screen
         lda #PET_CLEAR
@@ -1228,7 +1317,9 @@ draw_screen
         ldy #>m_keys
         jmp print               ; (returning from there)
 
-; Row 0: "dict  s  1234 words" (and "changed").
+; Does:  Shows row 0: "dict  s  1234 words" (and "changed").
+; Wants: letter_no, word_count, list_changed.
+; Gives: The row drawn.
 !zone draw_status
 draw_status
         lda #0
@@ -1260,7 +1351,10 @@ draw_status
         jmp print               ; "  (changed)" (returning from there)
 .done   rts
 
-; Rows 2-22: the words from the top on, the one at the cursor reversed.
+; Does:  Shows rows 2-22: the words from the top on, the one at the cursor
+;        reversed.
+; Wants: top, cursor, word_count; the list.
+; Gives: The rows drawn.
 !zone draw_list
 draw_list
 .shown = scratch_word           ; the word on the row
@@ -1320,7 +1414,9 @@ draw_list
         bne .next_row           ; more rows
         rts
 
-; X = the length of the word at word_ptr (up to its RETURN).
+; Does:  Tells the length of a word of the list (up to its RETURN).
+; Wants: word_ptr = the word.
+; Gives: X = its length.
 !zone word_length
 word_length
         ldy #0
@@ -1334,7 +1430,9 @@ word_length
         tax
         rts
 
-; Print the word at word_ptr.
+; Does:  Prints a word of the list.
+; Wants: word_ptr = the word.
+; Gives: It on the screen.
 !zone print_word
 print_word
         ldy #0
@@ -1347,21 +1445,27 @@ print_word
         bne .next               ; the next (always taken)
 .done   rts
 
-; Print the letter shown.
+; Does:  Prints the letter shown.
+; Wants: letter_no.
+; Gives: It on the screen.
 print_letter
         lda letter_no
         clc
         adc #PET_LETTER_A
         jmp KERNAL_CHROUT       ; ROM: the letter (and return from there)
 
-; After the cursor moved: the top follows it, and the list and the
-; status are shown again.
+; Does:  After the cursor moved: the top follows it, and the list and the
+;        status are shown again.
+; Wants: cursor, top.
+; Gives: The screen up to date.
 show_cursor_moved
         jsr clamp_cursor        ; the top follows the cursor
         jsr draw_status         ; (the status may have changed)
         jmp draw_list           ; the list (returning from there)
 
-; Clear the message row and put the cursor at its start.
+; Does:  Clears the message row and puts the cursor at its start.
+; Wants: Nothing.
+; Gives: The row clear; the cursor there.
 clear_message_row
         lda #MESSAGE_ROW
         tax
@@ -1370,9 +1474,10 @@ clear_message_row
         ldy #0
         jmp cursor_to           ; at its start (returning from there)
 
-; Ask on the message row: the prompt at X/Y, then a line typed by the
-; user. Returns with carry set if cancelled or empty (and the screen is
-; shown again).
+; Does:  Asks on the message row: a prompt, then a line typed by the user.
+; Wants: X/Y = the prompt (low/high).
+; Gives: Carry clear and the line in input_buf/input_len; carry set if
+;        cancelled or empty (and the screen is shown again).
 !zone ask_on_message_row
 ask_on_message_row
         stx message_ptr
@@ -1393,7 +1498,10 @@ ask_on_message_row
         sec                     ; report: cancelled
         rts
 
-; A typed word was refused: show the list again, and say what a word is.
+; Does:  After a typed word was refused: shows the list again, and says
+;        what a word is.
+; Wants: Nothing.
+; Gives: The screen drawn and the message.
 word_refused
         jsr draw_screen         ; the screen as it was
         jsr clear_message_row   ; and on the message row
@@ -1401,8 +1509,11 @@ word_refused
         ldy #>m_not_a_word
         jmp print               ; what a word is (returning from there)
 
-; A letter could not be shown (or written): show the screen, and why:
-; the drive's message, or that it has too many words.
+; Does:  After a letter could not be shown (or written): shows the screen,
+;        and why: the drive's message, "device not present", or that it
+;        has too many words.
+; Wants: failure_kind (0: too many words); drive_status.
+; Gives: The screen drawn and the message.
 !zone show_failure
 show_failure
         jsr draw_screen         ; the screen

@@ -59,7 +59,13 @@ ZX80_FIRST_TOKEN= 212           ; the ZX80's: from 212 up
 
 token_ptr       = screen_ptr    ; (shared pointer) a keyword
 
-; Read the ZX81's or the ZX80's text.
+; Does:  The reader for the ZX81's or the ZX80's text (its own character
+;        set): NEWLINE ends a line; bit 7 is inverse video (given as RVS ON
+;        ... RVS OFF); block graphics are kept as PETSCII's; keywords are
+;        given by their letters; a number's 5 bytes (ZX81) are skipped;
+;        other controls are dropped.
+; Wants: The source open (in_byte); in_option (0: ZX81, else ZX80).
+; Gives: The text emitted as PETSCII.
 !zone zx81_reader
 zx81_reader
         lda #PET_RETURN
@@ -117,8 +123,10 @@ zx81_reader
 .end_of_file
         jmp reverse_ends        ; reverse ends with the file (and return)
 
-; The keyword rd_byte is: A = its number in the table, now at token_ptr;
-; carry set if it is none.
+; Does:  Tells which keyword a byte is, in the ZX81's or the ZX80's table.
+; Wants: rd_byte; in_option.
+; Gives: Carry clear, A = its number in the table and token_ptr = the
+;        table; carry set if it is none.
 !zone token_number
 token_number
         lda in_option
@@ -150,8 +158,10 @@ token_number
 .none   sec                     ; report: none
         rts
 
-; Pass on PETSCII character A, reversed if X is not 0 (RVS ON and RVS OFF
-; as needed); rd_last keeps it.
+; Does:  Passes on a PETSCII character, reversed or not (RVS ON and RVS OFF
+;        as needed).
+; Wants: A = the character; X = 0 for normal, else reversed; in_rvs.
+; Gives: It emitted; rd_last = it.
 !zone put
 put     sta rd_last
         txa
@@ -167,8 +177,10 @@ put     sta rd_last
 .emit   lda rd_last
         jmp emit                ; (and return from there)
 
-; Pass on block graphic A (a pattern, 0-15), reversed if rd_inverse is not
-; 0: PETSCII has seven of them, the others are those reversed.
+; Does:  Passes on a block graphic: PETSCII has seven of them, the others
+;        are those reversed.
+; Wants: A = the pattern (0-15); rd_inverse (not 0: reversed).
+; Gives: It emitted (see put).
 !zone put_pattern
 put_pattern
         tax
@@ -181,9 +193,12 @@ put_pattern
         ldx rd_work
         jmp put                 ; (and return from there)
 
-; Pass on keyword A of the table at token_ptr (0 for its first), reversed
-; if rd_inverse is not 0, with the blanks a listing has around it: one
-; before it unless a blank or the start of a line is there, one after it.
+; Does:  Passes on a keyword's letters, with the blanks a listing has
+;        around it: one before it unless a blank or the start of a line is
+;        there, one after it.
+; Wants: A = its number in the table at token_ptr (0 for its first);
+;        rd_inverse (not 0: reversed); rd_last.
+; Gives: It emitted (see put).
 !zone put_token
 put_token
         tax
@@ -243,7 +258,9 @@ put_token
         jmp put                 ; a blank after it (and return from there)
 .done   rts
 
-; The end of a line: reverse ends, RETURN.
+; Does:  Ends a line: reverse ends, RETURN.
+; Wants: Nothing.
+; Gives: RVS OFF if need be, then RETURN, emitted; rd_last = RETURN.
 line_ends
         jsr reverse_ends        ; reverse ends with it
         lda #PET_RETURN
@@ -273,13 +290,21 @@ PATTERN_ALL     = %00001111     ; all four quarters
 PET_CHECKER     = $a6           ; PETSCII's grey
 PET_CHECKER_LOW = $a8           ; and its lower half
 
-; The start of a file: no inverse video.
+; Does:  The start of a ZX81 or ZX80 file: no inverse video.
+; Wants: Nothing.
+; Gives: out_rvs = 0.
 zx81_start
         lda #0
         sta out_rvs
         rts
 
-; Write a PETSCII character as the ZX81's or the ZX80's.
+; Does:  The writer for the ZX81 and the ZX80: writes a PETSCII character
+;        as theirs: RETURN is NEWLINE, RVS ON and OFF set bit 7, block
+;        graphics and greys as theirs, the rest through ASCII (small
+;        letters become capitals); what they lack is "?", controls are
+;        dropped.
+; Wants: A = the character; out_option (0: ZX81, else ZX80); out_rvs.
+; Gives: Its byte written (see out_byte); out_rvs.
 !zone zx81_writer
 zx81_writer
         cmp #PET_RETURN
@@ -355,8 +380,10 @@ zx81_writer
         jmp out_byte            ; (and return from there)
 .done   rts
 
-; The usual code of a PETSCII character: $60-$7f are $c0-$df again,
-; $e0-$fe are $a0-$be, and pi ($ff) is $de.
+; Does:  Gives a PETSCII character's usual code: $60-$7f are $c0-$df
+;        again, $e0-$fe are $a0-$be, and pi ($ff) is $de.
+; Wants: A = the character.
+; Gives: A = its usual code.
 !zone norm_pet
 norm_pet
         cmp #PET_GRAPHIC_RANGE

@@ -43,9 +43,12 @@ LATIN1_POUND    = $a3
 LATIN1_SPACE    = $a0           ; Latin-1's no-break space
 ASCII_QUESTION  = $3f
 
-; Read ASCII: the BBC Micro's $60 and Latin-1's $a3 are the pound sign
-; (passed on as the backslash, which is PETSCII's pound sign); Latin-1's
-; other characters from $80 up are "?" (its no-break space a blank).
+; Does:  The reader for ASCII, through text_in: the BBC Micro's $60 and
+;        Latin-1's $a3 are the pound sign (passed on as the backslash,
+;        which is PETSCII's pound sign); Latin-1's other characters from
+;        $80 up are "?" (its no-break space a blank).
+; Wants: The source open (in_byte); in_option (ASCII_BBC, ASCII_LATIN1).
+; Gives: The text emitted as PETSCII, to the end of the file.
 !zone ascii_reader
 ascii_reader
         ; one byte after another until the file ends
@@ -85,8 +88,11 @@ module_end = module_code_end
 
 ASCII_QUESTION  = $3f
 
-; Write ASCII, with the line ends asked for; the pound sign where the
-; BBC Micro or RISC OS has it.
+; Does:  The writer for ASCII, with the line ends asked for (CR LF, LF or
+;        CR); the pound sign where the BBC Micro or Latin-1 has it.
+; Wants: A = a PETSCII character; out_option (EOL_BITS, ASCII_BBC,
+;        ASCII_LATIN1).
+; Gives: Its bytes written (see out_byte).
 !zone ascii_writer
 ascii_writer
         cmp #PET_RETURN

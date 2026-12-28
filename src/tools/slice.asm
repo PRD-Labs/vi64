@@ -39,8 +39,12 @@
 basic_line_end
         !word 0                 ; no more lines
 
-; Ask for the file, the parts' place and the number of lines per part,
-; check everything that could go wrong, then cut the file into parts.
+; Does:  SLICE's start (the SYS lands here): asks for the file, the parts'
+;        place and the number of lines per part, checks everything that
+;        could go wrong (old parts, vi64 caches with edits, more than 99
+;        parts), then cuts the file into parts.
+; Wants: To be started from BASIC.
+; Gives: Does not return to a caller: it ends through quit, back to BASIC.
 !zone main
 main
 .max_digits = 5                 ; lines per part are at most 65535
@@ -144,8 +148,9 @@ main
         jsr slice_file          ; cut the file
         jmp quit                ; and leave
 
-; If there are old parts, print the heading at X/Y and list them.
-; A = how many there are.
+; Does:  If there are old parts, prints a heading and lists them.
+; Wants: X/Y = the heading (low/high); seq_exists.
+; Gives: A = how many there are (as count_old_parts).
 !zone print_old_parts
 print_old_parts
         stx message_ptr
@@ -158,8 +163,9 @@ print_old_parts
         jsr list_old_parts      ; and the names
 .done   rts
 
-; Count the old parts (seq_exists 1 to 99). A = how many, and the
-; result is 0 or not (for a branch).
+; Does:  Counts the old parts (seq_exists 1 to 99).
+; Wants: seq_exists.
+; Gives: A = how many, and a zero result or not (for a branch).
 !zone count_old_parts
 count_old_parts
 .found = scratch_c
@@ -178,9 +184,12 @@ count_old_parts
         rts
 
 ;---------------------------------------------------------------- slicing
-; Cut the file into parts: read it buffer by buffer and write each run of
-; bytes to the part it belongs in, opening the next part when one is
-; full. Then delete old parts above the new last one and show totals.
+; Does:  Cuts the file into parts: reads it buffer by buffer and writes
+;        each run of bytes to the part it belongs in, opening the next part
+;        when one is full. Then deletes old parts above the new last one
+;        and shows the totals.
+; Wants: The file and the parts' places and names; lines_per_part.
+; Gives: The parts written; part_count. Errors end the program.
 !zone slice_file
 slice_file
         lda #0
@@ -263,8 +272,10 @@ slice_file
         jsr print               ; parts: "
         jmp show_totals         ; "1234 lines, 56789 bytes" (and return)
 
-; Open the file to slice for reading. On failure the reason is printed
-; and the program ends.
+; Does:  Opens the file to slice for reading.
+; Wants: The whole file's name and place.
+; Gives: The file open as LF_SRC; on a failure the reason is printed and
+;        the program ends.
 !zone open_source
 open_source
         ldx #0
@@ -281,9 +292,12 @@ open_source
         jmp quit                ; not open (the reason is printed): leave
 .done   rts
 
-; Find where the current run ends: right after the RETURN that completes
-; the part's N lines (returns with carry set), or at the end of the data
-; in the buffer (carry clear). data_end is set to that place.
+; Does:  Finds where the current run ends: right after the RETURN that
+;        completes the part's lines, or at the end of the data in the
+;        buffer. The part's lines are counted on the way (lines_so_far).
+; Wants: data_ptr, buffer_end; lines_so_far, lines_per_part.
+; Gives: data_end = that place; carry set if the part is complete there,
+;        clear at the end of the buffer.
 !zone find_split
 find_split
         lda data_ptr
@@ -321,8 +335,10 @@ find_split
         sec                     ; report: the part is complete
         rts
 
-; Open the next part for writing ("@:" replaces an old one). More than 99
-; parts, or a part that cannot be opened, ends the program.
+; Does:  Opens the next part for writing ("@:" replaces an old one). More
+;        than 99 parts, or a part that cannot be opened, ends the program.
+; Wants: part_count = the last part opened; the parts' place and name.
+; Gives: part_count one more; the part open as LF_DST, output_open = 1.
 !zone open_part
 open_part
         inc part_count
@@ -360,8 +376,10 @@ open_part
         sta last_byte
         rts
 
-; Close the part being written, check that the drive took all of it, and
-; show its line count. A drive error ends the program.
+; Does:  Closes the part being written, checks that the drive took all of
+;        it, and shows its line count. A drive error ends the program.
+; Wants: part_count; output_open.
+; Gives: "name01   500 lines" on the screen; output_open = 0.
 !zone close_part
 close_part
         lda #LF_DST
@@ -376,8 +394,11 @@ close_part
 .written
         jmp show_part_lines     ; "name01   500 lines" (and return from there)
 
-; Called by quit. After a stop or an error while writing: delete the part
-; that was being written, and say that the parts are incomplete.
+; Does:  Called by quit. After a stop or an error while writing: deletes
+;        the part that was being written, and says that the parts are
+;        incomplete.
+; Wants: output_open, part_count, work_started.
+; Gives: The half-written part deleted; the message.
 !zone cleanup
 cleanup lda output_open
         beq .closed             ; no part is open
@@ -397,10 +418,12 @@ cleanup lda output_open
 .done   rts
 
 ;---------------------------------------------------------------- counting
-; Could the file need more than 99 parts? Only if it has more bytes than
-; 99 * N: every line is at least one byte (its RETURN). The file's size is
-; known only in blocks of 254 bytes, so blocks * 254 is compared with
-; 99 * N. Returns with carry set if it could; lines_in_99_parts = 99 * N.
+; Does:  Tells whether the file could need more than 99 parts: only if it
+;        has more bytes than 99 * N (every line is at least one byte, its
+;        RETURN). The file's size is known only in blocks of 254 bytes, so
+;        blocks * 254 is compared with 99 * N.
+; Wants: lines_per_part (N); file_blocks.
+; Gives: Carry set if it could; lines_in_99_parts = 99 * N.
 !zone may_need_more_parts
 may_need_more_parts
 .twice_blocks    = scratch_word ; blocks * 2 (first two bytes)
@@ -451,7 +474,9 @@ may_need_more_parts
         sta number+2
         ; and on into compare_with_limit: is that more than 99 * N?
 
-; Returns with carry set if "number" is more than lines_in_99_parts.
+; Does:  Compares a number with what 99 parts hold.
+; Wants: number (3 bytes); lines_in_99_parts.
+; Gives: Carry set if number is more, else clear.
 !zone compare_with_limit
 compare_with_limit
         sec
@@ -467,8 +492,9 @@ compare_with_limit
 .more   sec                     ; report: more
         rts
 
-; Do 99 parts of N lines hold all the counted lines? Returns with carry
-; set if they do not.
+; Does:  Tells whether 99 parts of N lines hold all the counted lines.
+; Wants: counted_lines; lines_in_99_parts.
+; Gives: Carry set if they do not; number = counted_lines.
 !zone check_99_parts
 check_99_parts
         ldx #2
@@ -479,8 +505,10 @@ check_99_parts
         bpl .copy               ; until all three are copied
         jmp compare_with_limit  ; more lines than 99 parts hold? (returns from there)
 
-; Read the whole file once and count its lines into counted_lines (a
-; last line without a RETURN counts too), and show the count.
+; Does:  Reads the whole file once and counts its lines (a last line
+;        without a RETURN counts too), and shows the count.
+; Wants: The whole file's name and place.
+; Gives: counted_lines (3 bytes); the file closed again.
 !zone count_file_lines
 count_file_lines
         ldx #<m_counting
@@ -536,14 +564,18 @@ count_file_lines
         jsr print               ; " lines"
         jmp newline             ; end the line (and return from there)
 
-; A read error on the whole file: read the status from the file's drive,
-; report it and leave.
+; Does:  A read error on the whole file: reads the status from the file's
+;        drive, reports it and leaves.
+; Wants: file_place.
+; Gives: Does not return.
 source_read_error
         ldx #0
         jsr select_place        ; the whole file's drive
         jmp report_read_error   ; report it and leave
 
-; Count one more line in counted_lines.
+; Does:  Counts one more line in counted_lines.
+; Wants: Nothing.
+; Gives: counted_lines (3 bytes) one more.
 !zone add_counted_line
 add_counted_line
         inc counted_lines
@@ -553,8 +585,10 @@ add_counted_line
         inc counted_lines+2
 .done   rts
 
-; Print the fewest lines per part that fit in 99 parts: the counted
-; lines divided by 99, rounded up.
+; Does:  Prints the fewest lines per part that fit in 99 parts: the
+;        counted lines divided by 99, rounded up.
+; Wants: counted_lines.
+; Gives: The number on the screen; number used up.
 !zone print_min_lines
 print_min_lines
 .bits = 24                      ; the count has 24 bits
@@ -589,9 +623,11 @@ print_min_lines
 .print  lda #0                  ; no minimum width
         jmp print_number        ; print it (and return from there)
 
-; Read a whole number from the typed line (blanks around it are fine):
-; 1 to 65535, into "number". Returns with carry set if the line is not
-; such a number.
+; Does:  Reads a whole number from the typed line (blanks around it are
+;        fine).
+; Wants: input_buf/input_len.
+; Gives: Carry clear and number = 1 to 65535; carry set if the line is
+;        not such a number.
 !zone parse_number
 parse_number
 .digits_seen = scratch_b
@@ -662,8 +698,10 @@ parse_number
         sec                     ; report: not a number
         rts
 
-; List the names of the old parts (those in seq_exists, 1 to 99), as many
-; to a line as fit. A = how many there are.
+; Does:  Lists the names of the old parts (seq_exists 1 to 99), as many to
+;        a line as fit.
+; Wants: seq_exists; the parts' name.
+; Gives: The names on the screen.
 !zone list_old_parts
 list_old_parts
 .listed = scratch_c

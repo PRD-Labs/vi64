@@ -19,11 +19,15 @@
 ; <https://www.gnu.org/licenses/>.
 ;
 ;======================================================================
-; The command line on the status row: : commands, / and ? searches, the
-; file prompt. X/Y = the prompt (0-terminated). Returns with carry set
-; if it was cancelled; else the line is in cmdline (0-terminated), its
-; length in cmdline_len.
+; The command line on the status row
 ;======================================================================
+; Does:  Reads a line typed on the status row after a prompt: for :
+;        commands, / and ? searches, and the file prompt. DEL deletes the
+;        last character (on an empty line it cancels, as in vim), CTRL+V
+;        takes a character by its code, the cursor keys are ignored.
+; Wants: X/Y = the prompt, 0-terminated (low/high).
+; Gives: Carry clear and the line in cmdline (0-terminated), its length
+;        in cmdline_len; carry set if it was cancelled (ESC, RUN/STOP).
 !zone cmdline_read
 cmdline_read
 .width       = scratch3         ; the columns left after the prompt
@@ -139,10 +143,12 @@ cmdline_read
 ;======================================================================
 ; Normal mode commands that use the command line
 ;======================================================================
-; :: take an ex command on the command line and carry it out.
-; Everything waiting (in the REU, or in memory) goes to the disk first;
-; if that fails, the error is shown, and a second : opens the command
-; line anyway.
+; Does:  The : command: takes an ex command on the command line and
+;        carries it out. Everything waiting (in the REU, or in memory)
+;        goes to the disk first; if that fails, the error is shown, and a
+;        second : opens the command line anyway.
+; Wants: An open file; colon_sync_failed (the first try failed).
+; Gives: Whatever the command does; did_change = 0 (not repeated by ".").
 !zone command_colon
 command_colon
         lda #0                  ; not repeated by '.'
@@ -168,12 +174,21 @@ command_colon
         sta did_change
         rts
 
-; /: search forward for a pattern typed on the command line; ?: search
-; backward. An empty pattern searches for the last one again.
+; Does:  The / command: searches forward for a pattern typed on the
+;        command line (empty: the last pattern again); it goes on into
+;        command_search_back's code with the direction set.
+; Wants: An open file; search_pattern/search_len (the last pattern).
+; Gives: The cursor on the match (see command_search_back).
 !zone command_search
 command_search_forward
         lda #SEARCH_FORWARD
         beq .direction_set      ; (always taken)
+
+; Does:  The ? command: searches backward for a pattern typed on the
+;        command line (empty: the last pattern again).
+; Wants: An open file; search_pattern/search_len (the last pattern).
+; Gives: The cursor on the match, or a message if there is none;
+;        search_pattern/search_len and last_search_dir set for n.
 command_search_back
         lda #SEARCH_BACKWARD
 .direction_set
@@ -211,11 +226,21 @@ command_search_back
         jsr apply_motion        ; found: the cursor goes there
 .done   rts
 
-; *: search forward for the word under the cursor; #: backward.
+; Does:  The * command: searches forward for the word under the cursor;
+;        it goes on into command_search_word_back's code with the
+;        direction set.
+; Wants: The cursor's line in LINE_BUF, cursor_col.
+; Gives: The cursor on the next match (see command_search_word_back).
 !zone command_search_word
 command_search_word
         lda #SEARCH_FORWARD
         beq .direction_set      ; (always taken)
+
+; Does:  The # command: searches backward for the word (letters and
+;        digits) under the cursor. Nothing if the cursor is not on one.
+; Wants: The cursor's line in LINE_BUF, cursor_col.
+; Gives: The cursor on the match, or a message if there is none;
+;        search_pattern/search_len = the word, last_search_dir set.
 command_search_word_back
         lda #SEARCH_BACKWARD
 .direction_set
@@ -263,8 +288,10 @@ command_search_word_back
         jsr apply_motion        ; found: the cursor goes there
 .done   rts
 
-; ZZ: write the file if it changed, and quit (as :x); ZQ: quit without
-; writing (as :q!).
+; Does:  ZZ writes the file if it changed and quits (as :x); ZQ quits
+;        without writing (as :q!). Reads the second key itself.
+; Wants: An open file.
+; Gives: Nothing if the second key is neither Z nor Q.
 !zone command_zz
 command_zz
         jsr get_key             ; the second key
@@ -277,9 +304,12 @@ command_zz
 .done   rts
 
 ;----------------------------------------------------------------------
-; Scrolling: CTRL-F, CTRL-B (a screen less two lines down or up), CTRL-D,
-; CTRL-U (half a screen), CTRL-E, CTRL-Y (one line). The cursor stays in
-; the text and on the screen.
+; Does:  CTRL+F: the screen moves down a screen less two lines; the
+;        cursor goes onto its top line. (The scrolling commands below all
+;        keep the cursor in the text and on the screen, through
+;        scroll_done.)
+; Wants: An open file: top_line, total_lines.
+; Gives: top_line and cursor_line moved; the screen to be redrawn.
 !zone scroll
 command_page_down
         clc                     ; the screen moves down
@@ -295,6 +325,11 @@ command_page_down
         lda top_line+1
         sta cursor_line+1
         jmp scroll_done         ; finish
+
+; Does:  CTRL+B: the screen moves up a screen less two lines (not above
+;        the first line); the cursor goes onto its bottom row.
+; Wants: An open file: top_line.
+; Gives: top_line and cursor_line moved; the screen to be redrawn.
 command_page_up
         sec                     ; the screen moves up
         lda top_line
@@ -316,6 +351,10 @@ command_page_up
         adc #0
         sta cursor_line+1
         jmp scroll_done         ; finish
+
+; Does:  CTRL+D: the screen and the cursor move down half a screen.
+; Wants: An open file: top_line, cursor_line, total_lines.
+; Gives: top_line and cursor_line moved; the screen to be redrawn.
 command_half_page_down
         clc                     ; the screen moves down half a screen
         lda top_line
@@ -334,6 +373,11 @@ command_half_page_down
 .cursor_carry
         inc cursor_line+1
         jmp scroll_done         ; finish
+
+; Does:  CTRL+U: the screen and the cursor move up half a screen (not
+;        above the first line).
+; Wants: An open file: top_line, cursor_line.
+; Gives: top_line and cursor_line moved; the screen to be redrawn.
 command_half_page_up
         sec                     ; the screen moves up half a screen
         lda top_line
@@ -359,6 +403,12 @@ command_half_page_up
         sta cursor_line
         sta cursor_line+1
         jmp scroll_done         ; finish
+
+; Does:  CTRL+E: the screen moves down a line; the cursor stays, unless
+;        it would leave the screen at the top.
+; Wants: An open file: top_line, cursor_line, total_lines.
+; Gives: top_line (and maybe cursor_line) moved; the screen to be
+;        redrawn.
 command_scroll_line_down
         clc                     ; the screen moves down a line
         lda top_line
@@ -378,6 +428,12 @@ command_scroll_line_down
         lda top_line+1
         sta cursor_line+1
         jmp scroll_done         ; finish
+
+; Does:  CTRL+Y: the screen moves up a line; the cursor stays, unless it
+;        would leave the screen at the bottom.
+; Wants: An open file: top_line, cursor_line.
+; Gives: top_line (and maybe cursor_line) moved; the screen to be
+;        redrawn.
 command_scroll_line_up
 .bottom_line = scratch3         ; the line on the bottom row (2 bytes)
         lda top_line
@@ -404,8 +460,11 @@ command_scroll_line_up
         sta cursor_line
         lda .bottom_line+1
         sta cursor_line+1
-; After a scroll: the cursor stays in the text, in the column it wants,
-; and the whole screen is redrawn.
+
+; Does:  Finishes a scroll: the cursor stays in the text, in the column
+;        it wants, and the whole screen is to be redrawn.
+; Wants: cursor_line (maybe past the last line), total_lines, want_col.
+; Gives: cursor_line, cursor_col set; redraw_from = 0.
 scroll_done
         lda cursor_line         ; past the last line?
         cmp total_lines
@@ -425,7 +484,10 @@ scroll_done
         lda #0
         sta redraw_from
         rts
-; The top line may not be past the last line.
+
+; Does:  Keeps the top line from being past the last line.
+; Wants: top_line, total_lines (at least 1).
+; Gives: top_line no further than the last line.
 clamp_top_line
         lda top_line
         cmp total_lines
@@ -442,7 +504,10 @@ clamp_top_line
 .top_ok rts
 
 !zone command_misc
-; CTRL-G: show '"name" 123 lines [modified] - line 45'.
+
+; Does:  CTRL+G: shows '"name" 123 lines [modified] - line 45'.
+; Wants: An open file; cursor_line.
+; Gives: The status message.
 command_file_info
         jsr show_file_info      ; '"name" 123 lines [modified]'
         ldx #<m_dash_line
@@ -456,7 +521,10 @@ command_file_info
         adc #0
         sta number+1
         jmp message_add_number  ; (returning from there)
-; CTRL-L: redraw the whole screen.
+
+; Does:  CTRL+L: clears the screen and has every row drawn again.
+; Wants: Nothing.
+; Gives: redraw_from = 0 (refresh draws the rest).
 command_redraw
         jsr screen_init         ; clear it
         lda #0
@@ -466,9 +534,14 @@ command_redraw
 ;======================================================================
 ; Ex commands (the : command line)
 ;======================================================================
-; Carry out the ex command in cmdline: a line number, $, %s, s, @, or a
-; command word from ex_command_table (w, q, x, e ...), maybe with ! after
-; it and an argument.
+; Does:  Carries out the ex command in cmdline: a line number, $, %s, s,
+;        @, or a command word from ex_command_table (w, q, x, e ...),
+;        maybe with ! after it and an argument. The word's routine is
+;        reached by pushing its address and an rts.
+; Wants: cmdline = the command (0-terminated).
+; Gives: Whatever the command does; ex_word/ex_word_len, ex_bang and
+;        ex_argument (where the argument starts in cmdline) for its
+;        routine. "not an editor command" if it is none.
 !zone ex_command
 ex_command
 .routine_low = scratch1         ; the low byte of the command's routine
@@ -609,7 +682,9 @@ ex_command
         ldy #>m_not_a_command
         jmp message_set         ; "not an editor command" (returning from there)
 
-; :N - go to line line_no (counted from 0).
+; Does:  :N - moves the cursor to a line, onto its first non-blank.
+; Wants: line_no = the line (counted from 0).
+; Gives: The cursor there (see apply_motion).
 !zone ex_goto
 ex_goto lda line_no
         sta motion_line
@@ -619,8 +694,12 @@ ex_goto lda line_no
         jmp apply_motion        ; move the cursor there (returning from there)
 
 !zone ex_handlers
-; :w - write the file; :w name - write the text to another file
-; (replacing it), the current file stays.
+
+; Does:  :w - writes the file; :w name - writes the text to another file
+;        (replacing it), and the current file stays.
+; Wants: cmdline, ex_argument = where the name starts (0: none).
+; Gives: The file written and a message ('"name" written'), or carry set
+;        and an error message; the free blocks read again.
 ex_write
         ldx ex_argument
         lda cmdline,x
@@ -683,20 +762,28 @@ ex_write
         jmp read_free_blocks    ; the disk has fewer free blocks now (returning from there)
 .done   rts                     ; (the other ex commands here end at it too)
 
-; :wq - write the file and quit.
+; Does:  :wq - writes the file and quits.
+; Wants: An open file.
+; Gives: Does not return if the file was written; else carry set and an
+;        error message.
 ex_write_quit
         jsr write_current       ; write it
         bcs .done               ; that failed: stay
         jmp quit_editor         ; quit (returning from there)
 
-; :x (and ZZ) - write the file if it has changes, and quit.
+; Does:  :x (and ZZ) - writes the file if it has changes, and quits.
+; Wants: An open file; modified.
+; Gives: Does not return if all went well; else carry set and an error
+;        message.
 ex_exit lda modified
         beq .quit               ; no changes to write
         jsr write_current       ; write it
         bcs .done               ; that failed: stay
 .quit   jmp quit_editor         ; quit (returning from there)
 
-; :q - quit, if there are no changes to write; :q! - quit anyway.
+; Does:  :q - quits if there are no changes to write; :q! - quits anyway.
+; Wants: ex_bang (the !), modified.
+; Gives: Does not return when it quits; else the refusal message.
 ex_quit lda ex_bang
         bne .quit_anyway        ; :q!
         lda modified
@@ -704,14 +791,19 @@ ex_quit lda ex_bang
 .quit_anyway
         jmp quit_editor         ; quit (returning from there)
 
-; Refuse: the text has changes that are not written.
+; Does:  Refuses a command: the text has changes that are not written.
+; Wants: Nothing.
+; Gives: The message "no write since last change (add !)".
 refuse_unsaved
         ldx #<m_no_write_since_change
         ldy #>m_no_write_since_change
         jmp message_set         ; "no write since last change (add !)" (returning from there)
 
-; :e - show the file's details; :e! - read the file again, dropping the
-; changes; :e name - edit another file (:e! name: dropping the changes).
+; Does:  :e - shows the file's details; :e! - reads the file again,
+;        dropping the changes; :e name - edits another file (:e! name:
+;        dropping the changes).
+; Wants: cmdline, ex_argument, ex_bang, modified.
+; Gives: See show_file_info, ex_revert and ex_edit_file.
 ex_edit_command
         ldx ex_argument
         lda cmdline,x
@@ -726,7 +818,11 @@ ex_edit_command
         bne refuse_unsaved      ; changes not written: refuse
 .switch jmp ex_edit_file        ; (returning from there)
 
-; :e! - throw the cache away and build it again from the SEQ file.
+; Does:  :e! - throws the cache away and builds it again from the SEQ
+;        file.
+; Wants: An open file.
+; Gives: The file as it is on the disk, ready to edit; if that fails, the
+;        file prompt with the message (it does not return then).
 ex_revert
         jsr reu_discard         ; the records waiting in the REU belong to the old cache
         lda #0                  ; nothing to undo
@@ -736,8 +832,12 @@ ex_revert
         jmp session_ready       ; ready (returning from there)
 .failed jmp start_screen_after_error ; back to the file prompt, with the message
 
-; :e name - switch to another file. If it cannot be opened, the file
-; before is opened again, and the message about the failure kept.
+; Does:  :e name - switches to another file. If it cannot be opened, the
+;        file before is opened again, and the message about the failure
+;        kept.
+; Wants: cmdline, ex_argument = where the name starts.
+; Gives: The other file (or the same) open and ready; the file prompt
+;        with the message if neither can be opened (no return then).
 ex_edit_file
         jsr parse_file_spec     ; the name
         bcs .done               ; not a usable name (the message is set)
@@ -775,10 +875,13 @@ ex_edit_file
         sta message_len
         rts
 
-; :@ and :@command - disk commands are sent with no file open: the cache
-; is brought up to date and closed (the changes stay in it, as after
-; :q), then the command goes to the drive, and the file prompt comes
-; back with the drive's status. Refused if the cache cannot be written.
+; Does:  :@ and :@command - sends a disk command with no file open: the
+;        cache is brought up to date and closed (the changes stay in it,
+;        as after :q), the command goes to the drive, and the file prompt
+;        comes back with the drive's status.
+; Wants: cmdline, ex_argument = where the command starts.
+; Gives: Does not return if the command was sent (the file prompt);
+;        returns, with the error shown, if the cache could not be written.
 !zone ex_disk_command
 ex_disk_command
         jsr line_buf_commit     ; the changes all go to the cache
@@ -790,9 +893,13 @@ ex_disk_command
         jmp start_screen_after_error ; the file prompt, with the drive's status
 .done   rts
 
-; Send the disk command in cmdline from ex_argument on (none: just read
-; the status), then show the drive's status. Called with no file of ours
-; open.
+; Does:  Sends a disk command (none: just reads the status), then makes
+;        the drive's status the message. A drive busy after a reset is
+;        asked again, up to 10 times half a second apart.
+; Wants: cmdline, ex_argument = where the command starts (0-terminated);
+;        no file of ours open.
+; Gives: The drive's status as the message, or a message if there is no
+;        drive.
 !zone send_disk_command
 send_disk_command
 .tries          = 10            ; a drive busy after a reset is asked this many times,
@@ -831,10 +938,13 @@ send_disk_command
         jmp message_drive_status ; show the status (returning from there)
 .done   rts
 
-; Quit: the line being edited and the undo state go to the cache, the
-; index is packed if editing left it loose, the cache is brought up to
-; date, and we go back to BASIC. If the cache
-; cannot be written, we stay and say so; a second quit leaves anyway.
+; Does:  Quits: the line being edited and the undo state go to the cache,
+;        the index is packed if editing left it loose, the cache is
+;        brought up to date, and we go back to BASIC. If the cache cannot
+;        be written, we stay and say so; a second quit leaves anyway.
+; Wants: have_file, quit_sync_failed.
+; Gives: Does not return, unless the cache could not be written the
+;        first time (then a message).
 !zone quit_editor
 quit_editor
         lda have_file
@@ -853,9 +963,14 @@ quit_editor
 .leave  jmp exit_to_basic       ; (it does not return)
 
 ;----------------------------------------------------------------------
-; :s/pattern/text/ and :%s/pattern/text/ (with g after it: every match
-; in a line, else the first). X is at the delimiter (any character but
-; a letter). An empty pattern is the last search's.
+; Does:  :s/pattern/text/ and :%s/pattern/text/ (with g after it: every
+;        match in a line, else the first). An empty pattern is the last
+;        search's. One change for undo; the cursor goes to the (last)
+;        line changed; "12 substitutions on 5 lines" for :%s.
+; Wants: X = where the delimiter is in cmdline (any character but a
+;        letter); substitute_all_lines (1: :%s).
+; Gives: The lines changed and a message; search_pattern/search_len =
+;        the pattern (for n).
 !zone ex_substitute
 ex_substitute
         lda cmdline,x
@@ -1048,9 +1163,12 @@ ex_substitute
         jsr message_add         ; " lines"
 .finish rts
 
-; Substitute in LINE_BUF: the new line is built in WORK_LINE_BUF, then
-; copied back if it changed. substitutions = the number made. Returns
-; with carry set, and a message, if the line would get too long.
+; Does:  Substitutes in the line in LINE_BUF: the new line is built in
+;        WORK_LINE_BUF, then copied back if it changed.
+; Wants: LINE_BUF; search_pattern/search_len, replacement/replacement_len,
+;        substitute_every (1: every match, else the first).
+; Gives: substitutions = the number made, line_buf_dirty = 1 if any;
+;        carry set, and a message, if the line would get too long.
 !zone substitute_in_line
 substitute_in_line
 .from = scratch3                ; where the try started in LINE_BUF (then where it goes on)
@@ -1141,10 +1259,13 @@ substitute_in_line
 ;======================================================================
 ; Searching
 ;======================================================================
-; Search from search_line, search_col in direction search_dir for the
-; next match of search_pattern (round the end of the text, if need be):
-; motion_line, motion_col. Returns with carry set, and a message, if
-; there is none, or if RUN/STOP stopped the search.
+; Does:  Searches for the next match of search_pattern, going round the
+;        end of the text if need be ("search hit bottom" then). RUN/STOP
+;        stops it.
+; Wants: search_line, search_col = where to start (not that place
+;        itself); search_dir; search_pattern/search_len.
+; Gives: Carry clear and motion_line, motion_col = the match; carry set,
+;        and a message, if there is none or RUN/STOP stopped it.
 !zone search_once
 search_once
         lda #0
@@ -1277,7 +1398,9 @@ search_once
         bne .line_before        ; not yet: on to the line before
         jmp pattern_not_found   ; yes: no match anywhere (returning from there)
 
-; Say "pattern not found: <pattern>". Returns with carry set.
+; Does:  Says "pattern not found: <pattern>".
+; Wants: search_pattern/search_len.
+; Gives: The message; carry set.
 !zone pattern_not_found
 pattern_not_found
         ldx #<m_pattern_not_found
@@ -1295,9 +1418,10 @@ pattern_not_found
 .done   sec
         rts
 
-; The first match of search_pattern in the line at rec_ptr, starting in
-; column find_from_col or after it: A = its column. Returns with carry
-; set if there is none.
+; Does:  Finds the first match of search_pattern in a line, starting in
+;        a column or after it.
+; Wants: rec_ptr = the line's image; find_from_col = the first column.
+; Gives: Carry clear and A = the match's column, or carry set if none.
 !zone find_forward
 find_forward
         ldy #IMAGE_LEN          ; the last column a match can start in:
@@ -1337,9 +1461,11 @@ find_forward
 .none   sec
         rts
 
-; The last match of search_pattern in the line at rec_ptr that starts in
-; column find_max_col or before it: A = its column. Returns with carry
-; set if there is none.
+; Does:  Finds the last match of search_pattern in a line that starts in
+;        a column or before it.
+; Wants: rec_ptr = the line's image; find_max_col = the last column
+;        (FIND_ANY_COLUMN: anywhere).
+; Gives: Carry clear and A = the match's column, or carry set if none.
 !zone find_backward
 find_backward
         ldy #IMAGE_LEN          ; the last column a match can start in:
@@ -1383,7 +1509,10 @@ find_backward
 ; Small helpers for reading the command line
 ;======================================================================
 !zone skip_spaces
-; Move X past the spaces in cmdline.
+
+; Does:  Moves past the spaces in cmdline.
+; Wants: X = the place in cmdline.
+; Gives: X = the first place that is not a space; A = that character.
 skip_spaces
         lda cmdline,x
         cmp #PET_SPACE
@@ -1392,7 +1521,9 @@ skip_spaces
         bne skip_spaces         ; a space: past it, and look at the next
 .done   rts
 
-; Is A a letter (small or capital)? Carry set if it is.
+; Does:  Tells whether a character is a letter (small or capital).
+; Wants: A = the character.
+; Gives: Carry set if it is, else clear. A is kept.
 !zone is_letter
 is_letter
         cmp #PET_LETTER_A
@@ -1409,8 +1540,10 @@ is_letter
 .yes    sec
         rts
 
-; Read the decimal number at cmdline,X into line_no (digits that would
-; take it past 65535 are skipped). X ends after the digits.
+; Does:  Reads a decimal number from cmdline (digits that would take it
+;        past 65535 are skipped).
+; Wants: X = where the digits start in cmdline.
+; Gives: line_no = the number; X = the place after the digits.
 !zone parse_number
 parse_number
 .digit = scratch3               ; the digit's value
@@ -1461,9 +1594,12 @@ parse_number
 ; and the file prompt.
 ;======================================================================
 !zone start_screen
-; Back to the file prompt after an error, keeping the message. This is
-; reached from inside commands: the stack is reset, and every file is
-; closed.
+
+; Does:  Goes back to the file prompt after an error, keeping the
+;        message. Reached from inside commands: the stack is reset, and
+;        every file is closed.
+; Wants: message_buf/message_len = the message to show.
+; Gives: Does not return: the start screen and the file prompt.
 start_screen_after_error
         ldx basic_stack         ; the stack as it was when we started
         txs
@@ -1472,7 +1608,17 @@ start_screen_after_error
         lda #0
         sta have_file
         jmp .show               ; show the screen (with the message)
-; The start screen, with no message.
+
+; Does:  The start screen: the banner and the copyright line (P, R and D
+;        in the logo's colours), the help, the drive, the last message,
+;        the REU's line, and the file prompt. Then it takes a file name
+;        (opening the file for editing), #n (another drive), @ (a disk
+;        command), or nothing (quit). start_screen_after_error comes in
+;        at .show, keeping the message.
+; Wants: device; message_buf/message_len (shown on row 22; start_screen
+;        itself clears it); reu_on, reu_needs_reload.
+; Gives: Does not return: it goes on to main_loop with the file open, or
+;        back to BASIC.
 start_screen
         lda #0
         sta message_len

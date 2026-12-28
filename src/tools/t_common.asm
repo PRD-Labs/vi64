@@ -46,7 +46,9 @@
 ;======================================================================
 
 ;---------------------------------------------------------------- output
-; Print a message: X/Y = the address of its text, which ends with a 0.
+; Does:  Prints a 0-terminated message with CHROUT.
+; Wants: X/Y = the text's address (low/high).
+; Gives: The text on the screen; string_ptr = the text.
 !zone print
 print   stx string_ptr
         sty string_ptr+1
@@ -60,16 +62,22 @@ print   stx string_ptr
         bne .next_char          ; on to the next character
 .done   rts
 
-; Start a new line on the screen.
+; Does:  Starts a new line on the screen.
+; Wants: Nothing.
+; Gives: A RETURN printed.
 newline lda #PET_RETURN
         jmp KERNAL_CHROUT       ; ROM: print the RETURN (and return from there)
 
-; Print one blank.
+; Does:  Prints one blank.
+; Wants: Nothing.
+; Gives: A blank printed.
 space   lda #PET_SPACE
         jmp KERNAL_CHROUT       ; ROM: print the blank (and return from there)
 
-; Print a text that has no 0 at its end (a name, the drive status):
-; A = its length, string_ptr = its address.
+; Does:  Prints a text that has no 0 at its end (a name, the drive
+;        status).
+; Wants: A = its length; string_ptr = its address.
+; Gives: The text on the screen.
 !zone print_bytes
 print_bytes
 .count = scratch_b              ; how many characters to print
@@ -85,7 +93,9 @@ print_bytes
         bne .next_char          ; on to the next character
 .done   rts
 
-; Print the whole file's name.
+; Does:  Prints the whole file's name.
+; Wants: file_name, file_name_len.
+; Gives: The name on the screen.
 print_file_name
         lda #<file_name
         sta string_ptr
@@ -94,7 +104,9 @@ print_file_name
         lda file_name_len
         jmp print_bytes         ; print it (and return from there)
 
-; Print the name in cur_name (the file or part being worked on).
+; Does:  Prints the name of the file or part being worked on.
+; Wants: cur_name, cur_name_len.
+; Gives: The name on the screen.
 print_cur_name
         lda #<cur_name
         sta string_ptr
@@ -103,7 +115,9 @@ print_cur_name
         lda cur_name_len
         jmp print_bytes         ; print it (and return from there)
 
-; Print the drive's last status message on a line of its own.
+; Does:  Prints the drive's last status message on a line of its own.
+; Wants: drive_status, drive_status_len.
+; Gives: The message and a RETURN on the screen.
 print_drive_status
         lda #<drive_status
         sta string_ptr
@@ -113,8 +127,11 @@ print_drive_status
         jsr print_bytes         ; print the message
         jmp newline             ; and end the line (returning from there)
 
-; Print the 24-bit number in "number" in decimal, at least A characters
-; wide (blanks are added on the left). The number is used up.
+; Does:  Prints a 24-bit number in decimal, without leading zeros,
+;        padded with blanks on the left to a width.
+; Wants: number = the number (3 bytes; it is used up); A = the least
+;        width (0: none).
+; Gives: The number on the screen.
 !zone print_number
 print_number
 .width       = print_width
@@ -215,7 +232,9 @@ powers_of_ten
         !byte <10, >10, 10 >> 16
         !byte <1, >1, 1 >> 16
 
-; Print the number in A (0 to 255) in decimal.
+; Does:  Prints a number 0 to 255 in decimal.
+; Wants: A = the number.
+; Gives: It on the screen; number used up.
 print_byte_value
         sta number
         lda #0
@@ -223,7 +242,9 @@ print_byte_value
         sta number+2
         jmp print_number        ; print it; the 0 just loaded also means "no minimum width"
 
-; Print a 3-byte counter: X/Y = its address.
+; Does:  Prints a 3-byte counter in decimal.
+; Wants: X/Y = the counter's address (low/high).
+; Gives: It on the screen; number used up.
 !zone print_counter
 print_counter
         stx string_ptr
@@ -238,15 +259,21 @@ print_counter
         jmp print_number        ; print it (and return from there)
 
 ;---------------------------------------------------------------- input
-; Let the user type a line into input_buf, at most X characters, with a
-; blinking cursor. DEL deletes the last character, RETURN ends the line
-; and the back-arrow key cancels it. Returns with carry set if cancelled.
+; Does:  Lets the user type a line, with a blinking cursor: DEL deletes the
+;        last character, RETURN ends the line and the back-arrow key
+;        cancels it (it goes on into read_line_edit with an empty line).
+; Wants: X = the most characters.
+; Gives: As read_line_edit.
 !zone read_line
 read_line
         lda #0
         sta input_len           ; nothing typed yet (and on into read_line_edit)
-; The same, but input_buf already holds input_len characters: they are
-; shown first, and can be deleted and added to.
+
+; Does:  As read_line, but the line already holds characters: they are
+;        shown first, and can be deleted and added to.
+; Wants: X = the most characters; input_buf/input_len = the line so far.
+; Gives: Carry clear and input_buf/input_len = the line; carry set if it
+;        was cancelled.
 read_line_edit
         stx input_max
         ldy #0
@@ -307,8 +334,10 @@ read_line_edit
         clc                     ; report: a line was typed
         rts
 
-; Stop the cursor blinking and put back the character it was covering,
-; so that what is printed next is not mixed up with the cursor.
+; Does:  Stops the cursor blinking and puts back the character it was
+;        covering, so that what is printed next is not mixed up with it.
+; Wants: Nothing.
+; Gives: CURSOR_BLINK_OFF = 1; the screen as without a cursor.
 !zone hide_cursor
 hide_cursor
         sei                     ; keep the KERNAL's blinking out while we do this
@@ -325,9 +354,10 @@ hide_cursor
         cli
         rts
 
-; Wait for Y or N (with or without SHIFT), show the answer and end the
-; line. The back-arrow key and RUN/STOP count as N. Returns with carry
-; set for yes.
+; Does:  Waits for Y or N (with or without SHIFT), shows the answer and
+;        ends the line. The back-arrow key and RUN/STOP count as N.
+; Wants: Nothing (the question is on the screen).
+; Gives: Carry set for yes, clear for no.
 !zone ask_yes_no
 ask_yes_no
         lda #0
@@ -363,7 +393,10 @@ ask_yes_no
         clc                     ; report: no
         rts
 
-; Move X past blanks in the typed line (it stops at the line's end).
+; Does:  Moves past the blanks in the typed line (it stops at the line's
+;        end).
+; Wants: X = the place in input_buf; input_len.
+; Gives: X = the first place that is not a blank (or input_len).
 !zone skip_blanks
 skip_blanks
         ; look at one character after another until one is not a blank
@@ -377,13 +410,14 @@ skip_blanks
         bne .next_char          ; check the next character
 .done   rts
 
-; Split the typed line into [#drive] [prefix:]name.
-; Returns with carry set for a bad entry (the reason is printed).
-; Otherwise A = 0 for an empty line, or A = 1 and: "device" is the drive
-; if one was typed (device_given is then set), prefix/prefix_len hold the
-; prefix up to and including its ':', and parts_name/parts_name_len hold
-; the name. The name is empty for "#9" alone, and for a prefix alone when
-; name_optional is set.
+; Does:  Splits the typed line into [#drive] [prefix:]name. The name is
+;        empty for "#9" alone, and for a prefix alone when name_optional
+;        is set.
+; Wants: input_buf/input_len = the line; name_optional.
+; Gives: Carry set for a bad entry (the reason is printed). Else A = 0 for
+;        an empty line, or A = 1 and: device = the drive if one was typed
+;        (device_given set), prefix/prefix_len = the prefix up to and with
+;        its ":", parts_name/parts_name_len = the name.
 !zone parse_file_spec
 parse_file_spec
 .drive        = scratch_word    ; the drive number being read
@@ -532,13 +566,16 @@ parse_file_spec
         rts
 
 ;---------------------------------------------------------------- disk commands
-; At a prompt: is the typed line a disk command? As at vi64's file prompt,
-; "@cmd" sends cmd to the drive, exactly as typed, and shows its answer
-; ("@cd//letters", "@cp3", "@md:dict"); "@" alone shows its status; and,
-; as with the DOS wedge, "@$" lists its directory ("@$*.vr"). The drive is
-; the one in use (device), or one typed first ("#9 @cd//dict"), which is
-; then the one in use. Blanks around the "@" do not count. Returns with
-; carry set if the line was a command (the prompt is then asked again).
+; Does:  At a prompt: is the typed line a disk command? As at vi64's file
+;        prompt, "@cmd" sends cmd to the drive, exactly as typed, and shows
+;        its answer ("@cd//letters", "@cp3", "@md:dict"); "@" alone shows
+;        its status; and, as with the DOS wedge, "@$" lists its directory
+;        ("@$*.vr"). The drive is the one in use, or one typed first ("#9
+;        @cd//dict"), which is then the one in use. Blanks around the "@"
+;        do not count.
+; Wants: input_buf/input_len = the line; device.
+; Gives: Carry set if the line was a command (the prompt is then asked
+;        again); device changed if a drive was typed.
 !zone disk_command
 disk_command
 .drive        = scratch_word    ; the drive the command goes to
@@ -651,10 +688,12 @@ disk_command
         rts
 .command_at = scratch_c         ; where the command starts in the line
 
-; List the directory of the current drive: the name is the rest of the
-; typed line from X on ("$", or "$" and a pattern or path), sent as it
-; is. Each line shows the size in blocks and the rest, as BASIC's LIST
-; shows it; RUN/STOP stops the listing. A drive error is shown after it.
+; Does:  Lists the directory of the current drive: each line shows the
+;        size in blocks and the rest, as BASIC's LIST shows it; RUN/STOP
+;        stops it. A drive error is shown after it.
+; Wants: X = where the name starts in input_buf ("$", or "$" and a pattern
+;        or path, sent as it is); device.
+; Gives: The listing on the screen.
 !zone list_directory
 list_directory
 .link_low = scratch_word        ; first byte of a line's link
@@ -736,20 +775,27 @@ list_directory
 ; The text sent to the drive (a file name for OPEN, or a command) is
 ; built in dos_text, piece by piece.
 
-; Start a new text.
+; Does:  Starts a new text for the drive (a name or a command) in
+;        dos_text.
+; Wants: Nothing.
+; Gives: dos_text_len = 0.
 dos_text_clear
         lda #0
         sta dos_text_len
         rts
 
-; Add the character in A to it.
+; Does:  Adds a character to dos_text.
+; Wants: A = the character.
+; Gives: dos_text_len one more. X is changed; A and Y are kept.
 dos_text_add
         ldx dos_text_len
         sta dos_text,x
         inc dos_text_len
         rts
 
-; Add a string that ends with a 0: X/Y = its address.
+; Does:  Adds a 0-terminated string to dos_text.
+; Wants: X/Y = its address (low/high).
+; Gives: The string added; string_ptr changed.
 !zone dos_text_add_string
 dos_text_add_string
         stx string_ptr
@@ -764,7 +810,9 @@ dos_text_add_string
         bne .next_char          ; on to the next one
 .done   rts
 
-; Add the prefix as it was typed (it may be empty).
+; Does:  Adds the prefix as it was typed (it may be empty) to dos_text.
+; Wants: prefix, prefix_len.
+; Gives: The prefix added.
 !zone dos_text_add_prefix
 dos_text_add_prefix
         ldy #0
@@ -778,15 +826,19 @@ dos_text_add_prefix
         bne .next_char          ; on to the next one
 .done   rts
 
-; Add the prefix, or a ':' when there is none: after "@", "$", "S" or
-; "R" the drive wants a ':' before the name.
+; Does:  Adds the prefix to dos_text, or a ":" when there is none: after
+;        "@", "$", "S" or "R" the drive wants a ":" before the name.
+; Wants: prefix, prefix_len.
+; Gives: The prefix or ":" added.
 dos_text_add_prefix_colon
         lda prefix_len
         bne dos_text_add_prefix ; there is a prefix: it already ends with ':'
         lda #PET_COLON
         jmp dos_text_add        ; add a ':' alone (and return from there)
 
-; Add the name in cur_name.
+; Does:  Adds the name of the file or part being worked on to dos_text.
+; Wants: cur_name, cur_name_len.
+; Gives: The name added.
 !zone dos_text_add_name
 dos_text_add_name
         ldy #0
@@ -800,7 +852,9 @@ dos_text_add_name
         bne .next_char          ; on to the next one
 .done   rts
 
-; Add the vi64 cache name in cache_name.
+; Does:  Adds the vi64 cache's name to dos_text.
+; Wants: cache_name, cache_name_len.
+; Gives: The name added.
 !zone dos_text_add_cache_name
 dos_text_add_cache_name
         ldy #0
@@ -814,8 +868,11 @@ dos_text_add_cache_name
         bne .next_char          ; on to the next one
 .done   rts
 
-; Make the name of file X in cur_name: for X = 0 the whole file's name,
-; for X = 1 to 99 the parts' name followed by two digits (01 to 99).
+; Does:  Makes the name of a file: the whole file's name, or the parts'
+;        name followed by two digits (01 to 99).
+; Wants: X = 0 for the whole file, 1 to 99 for a part; file_name,
+;        parts_name and their lengths.
+; Gives: cur_name, cur_name_len.
 !zone make_name
 make_name
         txa
@@ -864,10 +921,12 @@ make_name
         sty cur_name_len
 .done   rts
 
-; Make vi64's cache name for the name in cur_name, in cache_name: the
-; name and ".vr"; for names of 14 characters or more, the first 10
-; characters, "~", two hex digits of a hash of the whole name, and ".vr".
-; (vi64 names its caches exactly this way.)
+; Does:  Makes vi64's cache name for a name: the name and ".vr"; for names
+;        of 14 characters or more, the first 10 characters, "~", two hex
+;        digits of a hash of the whole name, and ".vr" (vi64 names its
+;        caches exactly this way).
+; Wants: cur_name, cur_name_len.
+; Gives: cache_name, cache_name_len.
 !zone make_cache_name
 make_cache_name
 .hash = scratch_word
@@ -934,7 +993,9 @@ make_cache_name
         stx cache_name_len
         rts
 
-; Turn A (0 to 15) into a hex digit character: 0 to 9, then A to F.
+; Does:  Turns a number into a hex digit character.
+; Wants: A = 0 to 15.
+; Gives: A = "0" to "9", then "a" to "f" (PETSCII).
 !zone hex_digit
 hex_digit
         cmp #DIGITS_IN_BASE
@@ -946,12 +1007,17 @@ hex_digit
         rts
 
 ;---------------------------------------------------------------- places
-; Make the name of file X (0 = the whole file, 1 to 99 = a part) in
-; cur_name, and make its place the current place.
+; Does:  Makes the name of a file and makes its place the current place
+;        (it goes on into select_place).
+; Wants: X = 0 for the whole file, 1 to 99 for a part.
+; Gives: cur_name (see make_name); the current place (see select_place).
 select_file
         jsr make_name           ; the name; then on into select_place
-; Make the place of file X the current place: the whole file's place for
-; X = 0, the parts' place otherwise.
+
+; Does:  Makes a file's place (its drive, prefix and command channel) the
+;        current place: the whole file's place, or the parts'.
+; Wants: X = 0 for the whole file's place, else the parts'.
+; Gives: device, prefix, prefix_len, command_file (PLACE_SIZE bytes).
 !zone select_place
 select_place
         ldy #PLACE_SIZE-1
@@ -972,8 +1038,11 @@ select_place
         bpl .copy_parts_place   ; until all bytes are copied
         rts
 
-; Keep the current place as the whole file's place (X = 0) or as the
-; parts' place (X > 0).
+; Does:  Keeps the current place as the whole file's place or as the
+;        parts' place.
+; Wants: X = 0 for the whole file's place, else the parts'; the current
+;        place.
+; Gives: file_place or parts_place.
 !zone save_place
 save_place
         ldy #PLACE_SIZE-1
@@ -995,10 +1064,11 @@ save_place
         rts
 
 ;---------------------------------------------------------------- drive
-; Open logical file A on the current drive with the name in dos_text.
-; The logical file number is also the secondary address, except for the
-; directory, which must use 0. Returns with carry set on any error,
-; after printing the drive's message (the file is then closed).
+; Does:  Opens a file on the current drive, printing the drive's message
+;        (or "device not present") if it fails; the file is then closed.
+; Wants: A = the logical file (also the secondary address, but the
+;        directory uses 0); dos_text = the name; device.
+; Gives: Carry clear if open; carry set on any error.
 !zone open_file
 open_file
         jsr open_file_quietly   ; try to open it
@@ -1015,8 +1085,10 @@ open_file
         sec                     ; report: not open
 .done   rts
 
-; The same, without printing anything; drive_status_len is 0 if the
-; drive did not answer.
+; Does:  As open_file, without printing anything.
+; Wants: As open_file.
+; Gives: Carry clear if open; carry set on an error (the file closed),
+;        with drive_status_len = 0 if the drive did not answer.
 !zone open_file_quietly
 open_file_quietly
         sta open_file_no
@@ -1050,9 +1122,10 @@ open_file_quietly
         sec                     ; report: not open
         rts
 
-; (Re)open the command channel of the current drive as logical file
-; command_file. Returns with carry set, after a message, if no drive
-; answers.
+; Does:  (Re)opens the command channel of the current drive.
+; Wants: command_file = its logical file; device.
+; Gives: Carry clear if a drive answered (its status read); carry set,
+;        after a message, if none did.
 !zone open_command_channel
 open_command_channel
         lda command_file
@@ -1077,9 +1150,11 @@ open_command_channel
         sec                     ; report: no drive
         rts
 
-; Read the drive's status message from its command channel into
-; drive_status/drive_status_len. Returns the status number in A (0 = OK,
-; 20 and above = an error), or carry set if the drive did not answer.
+; Does:  Reads the drive's status message from its command channel.
+; Wants: command_file open.
+; Gives: drive_status/drive_status_len = the message; A = its number (0:
+;        OK, 20 and above: an error), carry clear; carry set if the drive
+;        did not answer.
 !zone read_drive_status
 read_drive_status
 .tens       = scratch_word      ; the first digit times 2, then times 10
@@ -1135,8 +1210,10 @@ read_drive_status
         sec                     ; report: no answer
         rts
 
-; Send the text in dos_text to the current drive as a command, then read
-; its answer: A = the status number (see read_drive_status).
+; Does:  Sends dos_text to the current drive as a command, then reads its
+;        answer.
+; Wants: dos_text/dos_text_len; command_file open.
+; Gives: As read_drive_status: A = the status number.
 !zone send_command
 send_command
         ldx command_file
@@ -1154,9 +1231,10 @@ send_command
 .sent   jsr KERNAL_CLRCHN       ; ROM: done writing; the drive carries out the command now
         jmp read_drive_status   ; and says how it went (returning from there)
 
-; Delete (scratch) the file named in cur_name (carry clear), or its vi64
-; cache named in cache_name (carry set), in the current place.
-; A = the drive's status number.
+; Does:  Deletes (scratches) a file in the current place: the file named
+;        in cur_name, or its vi64 cache named in cache_name.
+; Wants: Carry clear for the file, set for the cache; prefix.
+; Gives: A = the drive's status number.
 !zone delete_file
 delete_file
         php                     ; keep the choice for later
@@ -1171,9 +1249,11 @@ delete_file
 .cache  jsr dos_text_add_cache_name ; the cache's name
         jmp send_command        ; send it (and return from there)
 
-; Close every file these programs may have open (closing one that is not
-; open does no harm). The command channels go last: closing a drive's
-; command channel closes all its other channels too.
+; Does:  Closes every file these programs may have open (closing one that
+;        is not open does no harm). The command channels go last: closing
+;        a drive's command channel closes all its other channels too.
+; Wants: Nothing.
+; Gives: All files closed; input and output back to keyboard and screen.
 close_all_files
         jsr KERNAL_CLRCHN       ; ROM: back to keyboard and screen
         lda #LF_SRC
@@ -1190,15 +1270,16 @@ close_all_files
         jmp KERNAL_CLOSE        ; ROM: the file's drive's command channel (and return)
 
 ;---------------------------------------------------------------- directory
-; Look in a directory for the files this run is about.
-; In the whole file's place (scanning_parts = 0): does the file exist as
-; a SEQ file (seq_exists+0, and file_blocks = its size), and has it a
-; vi64 cache (cache_exists+0)? In the parts' place (scanning_parts = 1):
-; the same for each part 01 to 99. Only names that start like ours are
-; listed: "$" + prefix + the first 10 characters of the name + "*" (the
-; cache name of a long name starts with those same 10 characters).
-; Returns with carry set if the directory cannot be read (the reason is
-; printed).
+; Does:  Looks in a directory for the files this run is about. In the
+;        whole file's place: does the file exist as a SEQ file, and has it
+;        a vi64 cache? In the parts' place: the same for each part 01 to
+;        99. Only names that start like ours are listed: "$" + prefix +
+;        the first 10 characters of the name + "*" (the cache name of a
+;        long name starts with those same 10 characters).
+; Wants: scanning_parts (0: the whole file's place, 1: the parts'); the
+;        current place; the names.
+; Gives: seq_exists, cache_exists (by file number), file_blocks; carry set
+;        if the directory cannot be read (the reason is printed).
 !zone scan_directory
 scan_directory
 .header_skipped = scratch_d     ; the first line (the disk's name) is passed
@@ -1316,9 +1397,11 @@ scan_directory
         clc                     ; report: read
         rts
 
-; Look at one directory line in dir_line, of the form  "name"  type:
-; take out the name, and if the type is SEQ or REL, see whether it is
-; one of our files.
+; Does:  Looks at one directory line ("name" type): takes out the name,
+;        and if the type is SEQ or REL, sees whether it is one of our
+;        files.
+; Wants: dir_line/dir_line_len; scanning_parts.
+; Gives: entry_name/entry_name_len; seq_exists, cache_exists updated.
 !zone check_dir_entry
 check_dir_entry
         ldx #0
@@ -1379,9 +1462,11 @@ check_dir_entry
         jmp note_rel_file       ; a REL file: is it one of our caches? (returns from there)
 .done   rts
 
-; entry_name is a SEQ file. Looking in the whole file's place: is it the
-; whole file? Looking in the parts' place: is it the parts' name followed
-; by 01 to 99? What is found goes into seq_exists.
+; Does:  For a SEQ file in the directory: looking in the whole file's
+;        place, is it the whole file? In the parts' place, is it the
+;        parts' name followed by 01 to 99?
+; Wants: entry_name/entry_name_len; scanning_parts; the names.
+; Gives: seq_exists (by file number) updated.
 !zone note_seq_file
 note_seq_file
 .tens   = scratch_word          ; the first digit times 10
@@ -1448,9 +1533,11 @@ note_seq_file
         sta seq_exists,x
 .done   rts
 
-; entry_name is a REL file: is it vi64's cache of the whole file (when
-; looking in its place) or of one of the parts (in the parts' place)?
-; What is found goes into cache_exists.
+; Does:  For a REL file in the directory: is it vi64's cache of the whole
+;        file (when looking in its place) or of one of the parts (in the
+;        parts' place)?
+; Wants: entry_name/entry_name_len; scanning_parts; the names.
+; Gives: cache_exists (by file number) updated.
 !zone note_rel_file
 note_rel_file
         ldx scanning_parts      ; file 0, or the parts from 1 on
@@ -1485,10 +1572,12 @@ note_rel_file
 .done   rts
 
 ;---------------------------------------------------------------- caches
-; Look at the vi64 cache of file X (the directory showed one). Returns
-; CACHE_IS_FOREIGN if it is not vi64's cache of that file, CACHE_IS_CLEAN
-; if all its edits are in the file, or CACHE_HAS_EDITS (edits not written
-; to the file, or vi64 did not close it cleanly).
+; Does:  Looks at the vi64 cache of a file (the directory showed one):
+;        opens it and reads its header.
+; Wants: X = the file (0 or a part).
+; Gives: A = CACHE_IS_FOREIGN if it is not vi64's cache of that file,
+;        CACHE_IS_CLEAN if all its edits are in the file, or
+;        CACHE_HAS_EDITS (edits not written, or vi64 did not close it).
 !zone check_one_cache
 check_one_cache
 .bytes_read = scratch_b
@@ -1577,9 +1666,11 @@ check_one_cache
         lda #CACHE_IS_FOREIGN
         rts
 
-; Check the caches of files first_file to last_file. Clean ones are
-; marked in cache_to_delete. Returns with carry set if any of them holds
-; edits that are not in its file (they are listed, with advice).
+; Does:  Checks the caches of a range of files; clean ones are marked to
+;        be deleted. Those holding edits are listed, with advice.
+; Wants: first_file, last_file; cache_exists.
+; Gives: cache_to_delete; carry set if any of them holds edits that are
+;        not in its file.
 !zone check_caches
 check_caches
 .found_edits = scratch_d
@@ -1630,8 +1721,10 @@ check_caches
         clc                     ; report: go ahead
         rts
 
-; Delete the clean caches marked in cache_to_delete, for files first_file
-; to last_file. A = how many were deleted.
+; Does:  Deletes the clean caches marked to be deleted, for a range of
+;        files.
+; Wants: first_file, last_file; cache_to_delete.
+; Gives: A = how many were deleted.
 !zone delete_clean_caches
 delete_clean_caches
 .deleted = scratch_c
@@ -1659,10 +1752,12 @@ delete_clean_caches
         rts
 
 ;---------------------------------------------------------------- data
-; Fill the data buffer from the file being read (LF_SRC). buffer_end is
-; set to where the data ends, end_of_file to 1 once the file's last byte
-; is in, and data_ptr to the start of the buffer. Returns with carry set
-; on a read error. RUN/STOP is checked every 256 bytes.
+; Does:  Fills the data buffer from the file being read. RUN/STOP is
+;        checked every 256 bytes.
+; Wants: The file open as LF_SRC.
+; Gives: data_ptr = DATA_BUF, buffer_end = where the data ends,
+;        end_of_file = 1 once the file's last byte is in; carry set on a
+;        read error.
 !zone fill_buffer
 fill_buffer
         lda #<DATA_BUF
@@ -1710,9 +1805,11 @@ fill_buffer
         sec                     ; report: a read error
         rts
 
-; Write the data from data_ptr up to data_end to the file being written
-; (LF_DST), counting its bytes and lines. RUN/STOP is checked every 256
-; bytes.
+; Does:  Writes a run of data to the file being written, counting its
+;        bytes and lines. RUN/STOP is checked every 256 bytes.
+; Wants: data_ptr, data_end = the run; the file open as LF_DST.
+; Gives: The bytes written; total_bytes, part_lines, total_lines counted;
+;        data_ptr = data_end.
 !zone write_run
 write_run
         ldx #LF_DST
@@ -1743,7 +1840,9 @@ write_run
         jmp .next_byte          ; on to the next byte
 .done   jmp KERNAL_CLRCHN       ; ROM: back to keyboard and screen (and return)
 
-; Count one line more, in this part and in total.
+; Does:  Counts one line more, in this part and in total.
+; Wants: Nothing.
+; Gives: part_lines and total_lines (3 bytes each) one more.
 !zone count_line
 count_line
         inc part_lines
@@ -1758,7 +1857,9 @@ count_line
         inc total_lines+2
 .done   rts
 
-; Count one byte more written.
+; Does:  Counts one byte more written.
+; Wants: Nothing.
+; Gives: total_bytes (3 bytes) one more.
 !zone count_byte
 count_byte
         inc total_bytes
@@ -1768,8 +1869,10 @@ count_byte
         inc total_bytes+2
 .done   rts
 
-; Show the line count of the part just done: "name01   500 lines". A last
-; line without a RETURN counts as a line too.
+; Does:  Shows the line count of the part just done: "name01   500 lines".
+;        A last line without a RETURN counts as a line too.
+; Wants: cur_name; part_lines; last_byte (the part's last byte).
+; Gives: The line on the screen.
 !zone show_part_lines
 show_part_lines
 .count_width = 6                ; the count is right-aligned in 6 places
@@ -1802,7 +1905,9 @@ show_part_lines
         jsr print               ; " lines"
         jmp newline             ; end the line (and return from there)
 
-; Show the totals: "1234 lines, 56789 bytes".
+; Does:  Shows the totals: "1234 lines, 56789 bytes".
+; Wants: total_lines, total_bytes (3 bytes each).
+; Gives: The line on the screen.
 show_totals
         ldx #<total_lines
         ldy #>total_lines
@@ -1817,10 +1922,13 @@ show_totals
         ldy #>m_bytes
         jmp print               ; " bytes" (and return from there)
 
-; Ask for the whole file, with the prompt at X/Y. Returns with carry set
-; to quit (an empty line, or the back-arrow). Otherwise file_name,
-; file_name_len and file_place are set, and the drive's command channel
-; (logical file 15) is open.
+; Does:  Asks for the whole file (a disk command at the prompt is carried
+;        out, and it asks again), checks the drive and opens its command
+;        channel.
+; Wants: X/Y = the prompt (low/high).
+; Gives: Carry clear and file_name, file_name_len, file_place, the
+;        drive's command channel (logical file 15) open; carry set to quit
+;        (an empty line, or the back-arrow).
 !zone ask_whole_file
 ask_whole_file
         stx message_ptr
@@ -1870,11 +1978,13 @@ ask_whole_file
 .quit   sec                     ; report: quit
         rts
 
-; Ask where the parts are: RETURN for next to the file, or a drive and/or
-; a place, with a name for the parts if it is not the file's ("#9", "3:",
-; "#9 3:", "//dir/:", "#9 notes"). The back-arrow quits the program.
-; Sets parts_name, parts_name_len and parts_place, and opens logical
-; file 14 as the command channel if the parts are on another drive.
+; Does:  Asks where the parts are: RETURN for next to the file, or a drive
+;        and/or a place, with a name for the parts if it is not the file's
+;        ("#9", "3:", "#9 3:", "//dir/:", "#9 notes"). The back-arrow quits
+;        the program.
+; Wants: file_place, file_name.
+; Gives: parts_name, parts_name_len, parts_place; logical file 14 open as
+;        the command channel if the parts are on another drive.
 !zone ask_parts_place
 ask_parts_place
         ; ask until a usable answer comes
@@ -1962,10 +2072,11 @@ ask_parts_place
 .ask_again_far
         jmp .ask_again          ; ask again (too far away for a branch)
 
-; Would the whole file be one of its own parts? That is the case when
-; both are in the same place (same drive, same prefix) and the file's
-; name is the parts' name followed by 01 to 99. Then a message is printed
-; and the routine returns with carry set.
+; Does:  Tells whether the whole file would be one of its own parts: both
+;        in the same place (same drive, same prefix), and the file's name
+;        is the parts' name followed by 01 to 99. If so, says so.
+; Wants: file_place, parts_place, file_name, parts_name.
+; Gives: Carry set (after a message) if it would be, else clear.
 !zone check_not_own_part
 check_not_own_part
 .tens   = scratch_word          ; the first digit
@@ -2025,7 +2136,9 @@ check_not_own_part
         clc                     ; report: fine
         rts
 
-; Show which drive is in use: "drive 8".
+; Does:  Shows which drive is in use: "drive 8".
+; Wants: device.
+; Gives: The line on the screen.
 show_drive
         ldx #<m_drive
         ldy #>m_drive
@@ -2035,8 +2148,12 @@ show_drive
         jmp newline             ; end the line (and return from there)
 
 ;---------------------------------------------------------------- start / exit
-; Get going: all variables 0, the stack position remembered for quit,
-; lower case on a clear screen, and the drive the program was loaded from.
+; Does:  Gets a tool going: all variables 0, the stack position remembered
+;        for quit, lower case on a clear screen, the drive it was loaded
+;        from (drive 8 if not a disk drive), then the splash screen (see
+;        show_splash).
+; Wants: To be called first, from the tool's start (with BASIC's stack).
+; Gives: device, shown_device, basic_stack; a clear screen.
 !zone start_up
 start_up
         lda #<common_end        ; clear the variables, from their start
@@ -2076,16 +2193,21 @@ start_up
         jmp show_splash         ; the splash screen, if there is one (and return from there)
 
 ;---------------------------------------------------------------- splash screen
-; Show the splash screen, if the file SPLASH is on the drive the tool was
-; loaded from: a picture made of characters of its own, shown for three
-; seconds or until a key is pressed (the key is dropped). Without the
-; file, or if it is not a SPLASH file, the tool simply starts.
-; The file is data only (tools/mksplash.py makes it and describes it);
-; it is loaded at SPLASH_LOAD. Its characters go to SPLASH_CHARS, the
-; picture to SPLASH_SCREEN (the rest of that screen shows character 0)
-; and the characters' colours to colour memory, under the blank text
-; screen. Afterwards the video chip, the colours and the screen are as
-; they were.
+; Does:  Shows the splash screen, if the file SPLASH is on the drive the
+;        tool was loaded from: a picture made of characters of its own,
+;        shown for three seconds or until a key is pressed (the key is
+;        dropped). Without the file, or if it is not a SPLASH file, the
+;        tool simply starts (the drive's "file not found" is read, so
+;        that its light stops blinking). The file is data only
+;        (tools/mksplash.py makes it and describes it); it is loaded at
+;        SPLASH_LOAD. Its characters go to SPLASH_CHARS, the picture to
+;        SPLASH_SCREEN (the rest of that screen shows character 0) and
+;        the characters' colours to colour memory, under the blank text
+;        screen. Afterwards the video chip, the colours and the screen are
+;        as they were.
+; Wants: device; nothing yet in $8000-$9fff, $c000-$cfff (as at the
+;        start).
+; Gives: A clear screen; the command channel open if SPLASH was missing.
 !zone show_splash
 show_splash
 .data       = src_ptr           ; (shared pointer) the next byte of the file
@@ -2288,7 +2410,9 @@ show_splash
         lda #PET_CLEAR
         jmp KERNAL_CHROUT       ; ROM: clear it again, colour memory too (and return from there)
 
-; Add A to the pointer in zero page at X.
+; Does:  Adds a number to a pointer in zero page.
+; Wants: A = the number; X = the pointer's zero page address.
+; Gives: The pointer moved on. X is kept.
 !zone add_to_pointer
 add_to_pointer
         clc
@@ -2298,16 +2422,20 @@ add_to_pointer
         inc 1,x
 .done   rts
 
-; Leave the program from wherever it is: clean up, close the files and
-; return to BASIC.
+; Does:  Leaves the program from wherever it is: the program's own
+;        cleanup, every file closed, then back to BASIC.
+; Wants: basic_stack (from start_up).
+; Gives: Does not return to its caller: it returns to BASIC.
 quit    jsr cleanup             ; the program's own tidying (see its source)
         jsr close_all_files     ; close everything
         ldx basic_stack         ; drop whatever is on the stack
         txs
         rts                     ; back to BASIC
 
-; Check the RUN/STOP key (every 256 bytes read or written). If it is
-; down, say so and quit.
+; Does:  Checks the RUN/STOP key (every 256 bytes read or written); if it
+;        is down, says "stopped." and quits.
+; Wants: Nothing.
+; Gives: Nothing if the key is not down; else it does not return.
 !zone check_stop_key
 check_stop_key
         jsr KERNAL_STOP         ; ROM: is RUN/STOP down?
@@ -2320,7 +2448,9 @@ check_stop_key
 .not_pressed
         rts
 
-; Report a read error with the drive's message, and quit.
+; Does:  Reports a read error with the drive's message, and quits.
+; Wants: The drive's command channel open.
+; Gives: Does not return.
 !zone report_read_error
 report_read_error
         ldx #<m_read_error
@@ -2331,8 +2461,11 @@ report_read_error
         jsr print_drive_status  ; show it
 .leave  jmp quit                ; and leave
 
-; After closing a file that was written: did the drive accept all of it?
-; Returns with carry set, after a message, if it did not (a full disk).
+; Does:  After closing a file that was written: asks the drive whether it
+;        accepted all of it.
+; Wants: The drive's command channel open.
+; Gives: Carry clear if so; carry set, after a message, if not (a full
+;        disk, or no drive).
 !zone check_write_ok
 check_write_ok
         jsr read_drive_status   ; ask the drive

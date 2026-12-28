@@ -22,7 +22,11 @@
 ; Normal mode: the main loop, the commands typed in normal mode, the
 ; motions, the operators (d, c, y, <, >), and insert mode.
 ;======================================================================
-; The main loop: show the text, take a key, carry out the command.
+; Does:  The main loop: keeps the cursor in the text and on the screen,
+;        flushes changes, redraws, takes a key and carries out the command
+;        it starts; then again.
+; Wants: An open file (session_ready has run).
+; Gives: Does not return (quitting leaves through exit_to_basic).
 !zone main_loop
 main_loop
         lda #MODE_NORMAL
@@ -35,11 +39,14 @@ main_loop
         jsr normal_cmd          ; carry out the command it starts
         jmp main_loop           ; and on to the next
 
-; Back in normal mode: with an REU, everything that is only in memory
-; goes into its write cache (no disk access). Without an REU nothing is
-; written now: that waits until the user pauses (ram_idle), or until a
-; command needs the cache on disk up to date (sync_all). After a drive
-; error it is not tried again until the next change.
+; Does:  Back in normal mode: with an REU, everything that is only in
+;        memory goes into its write cache (no disk access). Without an REU
+;        nothing is written now: that waits until the user pauses
+;        (ram_idle), or until a command needs the cache on disk up to date
+;        (sync_all). After a drive error it is not tried again until the
+;        next change.
+; Wants: reu_on, need_sync, sync_failed.
+; Gives: The changes in the REU; sync_failed = 1 if that failed.
 !zone flush_changes
 flush_changes
         lda reu_on
@@ -54,12 +61,14 @@ flush_changes
         sta sync_failed
 .done   rts
 
-; Without an REU, while the user pauses: one step of writing what is
-; only in memory to the cache on disk, with a reversed "*" in the top
-; left corner meanwhile (idle_run redraws the header after it). In
-; normal mode the line being edited goes into the cache first; then the
-; lines waiting in the cache are written, one per step; then the rest
-; (sync, which stops for a key).
+; Does:  Without an REU, while the user pauses: one step of writing what is
+;        only in memory to the cache on disk, with a reversed "*" in the
+;        top left corner meanwhile (idle_run redraws the header after it).
+;        In normal mode the line being edited goes into the cache first;
+;        then the lines waiting in the cache are written, one per step;
+;        then the rest (sync, which stops for a key).
+; Wants: mode, line_buf_dirty, the cache slots.
+; Gives: One step done; sync_failed = 1 if the drive refused.
 !zone ram_idle
 ram_idle
         lda #SCREEN_STAR | SCREEN_REVERSE ; the reversed "*"
@@ -99,16 +108,21 @@ ram_idle
         sta sync_failed
         rts
 
-; Is there anything for ram_idle to do? (The result is zero if not, for
-; a branch.) After a failed write, nothing until the next change.
+; Does:  Tells whether there is anything for ram_idle to do. After a
+;        failed write, nothing until the next change.
+; Wants: sync_failed; as ram_waiting.
+; Gives: A zero result (for a branch) if there is nothing to do.
 !zone ram_idle_work
 ram_idle_work
         lda sync_failed
         beq ram_waiting         ; the last writes worked
         lda #0                  ; they failed: nothing until the next change
         rts
-; Is anything waiting in memory to be written? (The result is zero if
-; not, for a branch.)
+
+; Does:  Tells whether anything waits in memory to be written to the
+;        cache on disk.
+; Wants: need_sync, line_buf_dirty, cache_dirty.
+; Gives: A zero result (for a branch) if nothing waits. X is changed.
 ram_waiting
         lda need_sync
         ora line_buf_dirty
@@ -123,9 +137,14 @@ ram_waiting
         lda #0                  ; nothing
 .done   rts
 
-; Keep the cursor inside the text and its line, and the screen on the
-; cursor: scroll when it is only a little off the screen, else put it in
-; the middle.
+; Does:  Keeps the cursor inside the text and its line (on the last
+;        character in normal mode, just past it when typing), loads its
+;        line into LINE_BUF, and keeps the screen on the cursor: scrolls
+;        when it is only a little off the screen, else puts it in the
+;        middle; the columns follow the same way.
+; Wants: cursor_line, cursor_col, mode, top_line, left_col, total_lines.
+; Gives: cursor_line, cursor_col, top_line, left_col set; redraw_from = 0
+;        if the screen moved.
 !zone fix_cursor
 fix_cursor
 .lines_off   = scratch3         ; how far the cursor is above the screen
@@ -282,10 +301,12 @@ fix_cursor
 ;======================================================================
 ; Normal mode commands
 ;======================================================================
-; Carry out the normal mode command that starts with key A: a count
-; (digits) may come first; then a motion moves the cursor, other keys
-; are looked up in normal_command_table. A command that changes the
-; text is remembered for '.'.
+; Does:  Carries out the normal mode command that starts with a key: a
+;        count (digits) may come first; then a motion moves the cursor,
+;        other keys are looked up in normal_command_table. A command that
+;        changes the text is remembered for "." (its keys and count).
+; Wants: A = the first key (it reads the others with get_key).
+; Gives: Whatever the command does; the message cleared first.
 !zone normal_cmd
 normal_cmd
         sta command_key
@@ -348,8 +369,10 @@ normal_cmd
         sta dot_repeat_has_count
 .done   rts
 
-; Does key A go on with a count (1 to 9, or 0 after another digit)?
-; Carry set if it does.
+; Does:  Tells whether a key goes on with a count: 1 to 9, or 0 after
+;        another digit (alone, 0 is a motion).
+; Wants: A = the key; has_count.
+; Gives: Carry set if it does, else clear. A is kept.
 !zone is_count_digit
 is_count_digit
         cmp #PET_ZERO+1
@@ -368,7 +391,10 @@ is_count_digit
         clc
         rts
 
-; The count becomes count * 10 + the digit A (at most COUNT_MAX).
+; Does:  Adds a digit to the count typed: count * 10 + the digit (at most
+;        COUNT_MAX).
+; Wants: A = the digit (PETSCII); typed_count.
+; Gives: typed_count; has_count = 1.
 !zone add_count_digit
 add_count_digit
 .digit = scratch3               ; the digit's value
@@ -414,8 +440,10 @@ add_count_digit
         inc typed_count+1
 .done   rts
 
-; times = the count, or 1 if there is none; times_byte = the same, at
-; most 255.
+; Does:  Works out how often a command is done: the count, or 1 if there
+;        is none.
+; Wants: typed_count.
+; Gives: times (2 bytes); times_byte = the same, at most 255.
 !zone set_times
 set_times
         lda typed_count
@@ -436,10 +464,12 @@ set_times
         sta times_byte
         rts
 
-; Look key A up in the table at table_ptr (entries of the key, then the
-; address of its routine less 1; a 0 ends the table) and go to its
-; routine, which returns to our caller. Returns with carry set if the
-; key is not in the table.
+; Does:  Looks a key up in a table (entries of the key, then the address
+;        of its routine less 1; a 0 ends the table) and goes to its
+;        routine, which returns to our caller.
+; Wants: A = the key; table_ptr = the table.
+; Gives: What the routine gives; carry set if the key is not in the
+;        table.
 !zone dispatch
 dispatch
 .key          = scratch0        ; the key looked for
@@ -470,7 +500,9 @@ dispatch
         clc                     ; (with the carry clear)
         rts                     ; go to the routine
 
-; Is key A a motion? Carry clear if it is.
+; Does:  Tells whether a key is a motion (in motion_table).
+; Wants: A = the key.
+; Gives: Carry clear if it is, set if not.
 !zone is_motion
 is_motion
 .key = scratch0                 ; the key
@@ -492,9 +524,11 @@ is_motion
 .yes    clc
         rts
 
-; Run the motion of key A from the cursor: where it ends goes into
-; motion_line, motion_col and motion_type. Returns with carry set if
-; the motion fails.
+; Does:  Runs the motion of a key from the cursor (through motion_table).
+; Wants: A = the key; times/times_byte, the cursor, LINE_BUF;
+;        for_operator (1: the motion is for an operator).
+; Gives: Carry clear and motion_line, motion_col, motion_type = where it
+;        ends; carry set if the motion fails.
 !zone do_motion
 do_motion
         pha                     ; (keeping the key)
@@ -513,8 +547,11 @@ do_motion
         pla
         jmp dispatch            ; run it (returning from there)
 
-; Move the cursor to where the motion ended, and set the column j and k
-; keep to.
+; Does:  Moves the cursor to where the motion ended, and sets the column j
+;        and k keep to (not for j and k themselves; $ makes it the end of
+;        every line).
+; Wants: motion_line, motion_col, motion_type.
+; Gives: cursor_line, cursor_col, want_col.
 !zone apply_motion
 apply_motion
         lda motion_line
@@ -540,7 +577,9 @@ apply_motion
 ; motion_col, and motion_type (linewise, inclusive ...). It returns with
 ; carry set if the motion is not possible.
 ;======================================================================
-; h (and the left arrow, DEL): count columns left.
+; Does:  The motion h (and the left arrow, DEL): count columns left.
+; Wants: cursor_col; times_byte = the count.
+; Gives: Carry clear and motion_col; carry set if in column 0 already.
 !zone motion_left
 motion_left
         lda cursor_col
@@ -556,7 +595,10 @@ motion_left
 .fail   sec
         rts
 
-; l (and the right arrow, space): count columns right.
+; Does:  The motion l (and the right arrow, space): count columns right,
+;        up to the last character (just past it for an operator).
+; Wants: cursor_col, LINE_BUF; times_byte; for_operator.
+; Gives: Carry clear and motion_col; carry set if it cannot move.
 !zone motion_right
 motion_right
 .limit = scratch3               ; the last column it may go to
@@ -585,8 +627,11 @@ motion_right
 .fail   sec
         rts
 
-; j (and the down arrow): count lines down; k (and the up arrow): count
-; lines up. The column is the one the cursor wants (want_col).
+; Does:  The motion j (and the down arrow): count lines down, in the
+;        column the cursor wants; linewise. It goes on in
+;        motion_vertical_end.
+; Wants: cursor_line, times, total_lines, want_col.
+; Gives: As motion_vertical_end.
 !zone motion_up_down
 motion_down
         clc
@@ -598,6 +643,12 @@ motion_down
         sta motion_line+1
         jsr clamp_motion_line   ; not past the last line
         jmp motion_vertical_end ; finish
+
+; Does:  The motion k (and the up arrow): count lines up (not above the
+;        first), in the column the cursor wants; linewise. It goes on in
+;        motion_vertical_end.
+; Wants: cursor_line, times, want_col.
+; Gives: As motion_vertical_end.
 motion_up
         sec
         lda cursor_line
@@ -610,6 +661,12 @@ motion_up
         lda #0                  ; above it: the first line
         sta motion_line
         sta motion_line+1
+
+; Does:  Finishes j and k: fails if the line did not change; the column is
+;        want_col.
+; Wants: motion_line set; cursor_line; want_col.
+; Gives: Carry clear, motion_col = want_col, motion_type = linewise and
+;        keeping the wanted column; carry set at the first or last line.
 motion_vertical_end
         lda motion_line         ; did the line change?
         cmp cursor_line
@@ -626,7 +683,9 @@ motion_vertical_end
 .fail   sec
         rts
 
-; Keep motion_line within the text: not past the last line.
+; Does:  Keeps motion_line within the text: not past the last line.
+; Wants: motion_line, total_lines.
+; Gives: motion_line.
 !zone clamp_motion_line
 clamp_motion_line
         lda motion_line
@@ -643,7 +702,9 @@ clamp_motion_line
         sta motion_line+1
 .done   rts
 
-; 0: the start of the line.
+; Does:  The motion 0 (and HOME): the start of the line.
+; Wants: Nothing.
+; Gives: motion_col = 0; carry clear.
 !zone motion_line_start
 motion_line_start
         lda #0
@@ -651,7 +712,9 @@ motion_line_start
         clc
         rts
 
-; ^: the line's first character that is not a blank.
+; Does:  The motion ^: the line's first character that is not a blank.
+; Wants: LINE_BUF (the cursor's line).
+; Gives: motion_col; carry clear. rec_ptr = LINE_BUF.
 !zone motion_first_non_blank
 motion_first_non_blank
         lda #<LINE_BUF
@@ -663,7 +726,10 @@ motion_first_non_blank
         clc
         rts
 
-; $: the end of the line (with a count, of the line count-1 lines down).
+; Does:  The motion $: the end of the line (with a count, of the line
+;        count-1 lines down); the cursor then keeps to the end of lines.
+; Wants: cursor_line, times, total_lines; for_operator.
+; Gives: Carry clear and motion_line, motion_col, motion_type.
 !zone motion_line_end
 motion_line_end
         clc                     ; the line: cursor_line + count - 1
@@ -694,8 +760,10 @@ motion_line_end
         clc
         rts
 
-; G: go to line count (without a count, the last line), onto its first
-; character that is not a blank; linewise.
+; Does:  The motion G: goes to line count (without a count, the last
+;        line), onto its first character that is not a blank; linewise.
+; Wants: has_count, typed_count, total_lines.
+; Gives: As motion_line_text_start.
 !zone motion_go_to_line
 motion_go_to_line
         lda has_count
@@ -716,11 +784,18 @@ motion_go_to_line
         lda total_lines+1
         sbc #0
         sta motion_line+1
-; Go to line motion_line (kept within the text).
+
+; Does:  Goes to a line, kept within the text (it goes on into
+;        motion_line_text_start).
+; Wants: motion_line.
+; Gives: As motion_line_text_start.
 motion_to_line
         jsr clamp_motion_line   ; not past the last line
-; Go to line motion_line, onto its first character that is not a blank;
-; linewise.
+
+; Does:  Goes to a line, onto its first character that is not a blank;
+;        linewise.
+; Wants: motion_line (within the text).
+; Gives: motion_col, motion_type = MOTION_LINEWISE; carry clear.
 motion_line_text_start
         lda motion_line
         sta line_no
@@ -734,7 +809,10 @@ motion_line_text_start
         clc
         rts
 
-; gg: go to line count (without a count, the first line).
+; Does:  The motion gg: goes to line count (without a count, the first
+;        line). Reads the second key itself.
+; Wants: has_count, typed_count.
+; Gives: As motion_to_line; carry set if the second key is not g.
 !zone motion_gg
 motion_gg
         jsr get_key             ; the second key
@@ -756,8 +834,10 @@ motion_gg
 .fail   sec
         rts
 
-; A = how many text rows show lines of the text (fewer than TEXT_ROWS
-; near the end of a short text).
+; Does:  Tells how many text rows show lines of the text (fewer than
+;        TEXT_ROWS near the end of a short text).
+; Wants: total_lines, top_line.
+; Gives: A = the rows.
 !zone visible_rows
 visible_rows
 .rows = scratch3                ; the lines from the top line to the end
@@ -775,9 +855,10 @@ visible_rows
         lda #TEXT_ROWS
 .done   rts
 
-; H: the line on the top text row (with a count, count-1 rows down), L:
-; the line on the bottom row (with a count, count-1 rows up), M: the line
-; in the middle of the rows shown; each onto its first non-blank.
+; Does:  The motion H: the line on the top text row (with a count, count-1
+;        rows down, at most the last row shown), onto its first non-blank.
+; Wants: top_line, total_lines; times_byte.
+; Gives: As motion_to_screen_row.
 !zone motion_screen_rows
 motion_screen_top
 .rows = scratch4                ; the text rows showing lines
@@ -791,7 +872,10 @@ motion_screen_top
         ldx .rows               ; past the last row shown: that row
         dex
         txa
-; Go to the line on text row A (from 0), onto its first non-blank.
+
+; Does:  Goes to the line on a text row, onto its first non-blank.
+; Wants: A = the row (from 0); top_line.
+; Gives: As motion_to_line.
 motion_to_screen_row
         clc                     ; that row's line: top_line + A
         adc top_line
@@ -800,6 +884,12 @@ motion_to_screen_row
         adc #0
         sta motion_line+1
         jmp motion_to_line      ; go there
+
+; Does:  The motion L: the line on the bottom text row shown (with a
+;        count, count-1 rows up, at most to the top row), onto its first
+;        non-blank.
+; Wants: top_line, total_lines; times_byte.
+; Gives: As motion_to_screen_row.
 motion_screen_bottom
 .up_by = scratch5               ; how many rows up from the bottom
         jsr visible_rows        ; how many rows show lines?
@@ -820,6 +910,11 @@ motion_screen_bottom
         sec
         sbc .up_by
         jmp motion_to_screen_row ; go there
+
+; Does:  The motion M: the line in the middle of the rows shown, onto its
+;        first non-blank.
+; Wants: top_line, total_lines.
+; Gives: As motion_to_screen_row.
 motion_screen_middle
         jsr visible_rows        ; how many rows show lines?
         sec                     ; the middle one of them
@@ -827,8 +922,10 @@ motion_screen_middle
         lsr
         jmp motion_to_screen_row ; go there
 
-; + (and RETURN): count lines down, - : count lines up; each onto the
-; line's first non-blank.
+; Does:  The motion + (and RETURN): count lines down, onto the line's
+;        first non-blank; linewise.
+; Wants: cursor_line, times, total_lines.
+; Gives: As motion_line_text_start; carry set if the line did not change.
 !zone motion_next_line_text
 motion_next_line_text
         clc
@@ -850,6 +947,11 @@ motion_next_line_text
         jmp motion_line_text_start ; yes: onto its first non-blank
 .fail   sec
         rts
+
+; Does:  The motion -: count lines up (not above the first), onto the
+;        line's first non-blank; linewise.
+; Wants: cursor_line, times.
+; Gives: As motion_line_text_start; carry set if the line did not change.
 motion_prev_line_text
         sec
         lda cursor_line
@@ -876,20 +978,39 @@ motion_prev_line_text
         sec
         rts
 
-; f, F, t, T: find a character in the line (the next key says which);
-; ; and , find the last one again, the same way or the other way.
+; Does:  The motion f: finds the count'th character in the line to the
+;        right (the next key says which). It goes on in motion_find_key.
+; Wants: As motion_find_key.
+; Gives: As motion_find_key.
 !zone motion_find_zone
 motion_find
         lda #FIND_ON
         beq motion_find_key     ; (always taken)
+
+; Does:  The motion F: as f, to the left.
+; Wants: As motion_find_key.
+; Gives: As motion_find_key.
 motion_find_back
         lda #FIND_ON_BACK
         bne motion_find_key     ; (always taken)
+
+; Does:  The motion t: as f, but stops just before the character.
+; Wants: As motion_find_key.
+; Gives: As motion_find_key.
 motion_till
         lda #FIND_BEFORE
         bne motion_find_key     ; (always taken)
+
+; Does:  The motion T: as F, but stops just after the character.
+; Wants: As motion_find_key.
+; Gives: As motion_find_key.
 motion_till_back
         lda #FIND_BEFORE_BACK
+
+; Does:  Reads the character for f, F, t or T (CTRL+V: any character, by
+;        its code; ESC: none), keeps it for ; and ,, and finds it.
+; Wants: A = the kind (FIND_ value); the cursor, LINE_BUF; times_byte.
+; Gives: As find_char; last_find_char, last_find_type, have_last_find.
 motion_find_key
         sta find_type
         jsr get_key             ; the character to find
@@ -905,12 +1026,20 @@ motion_find_key
         lda #1
         sta have_last_find
         jmp find_char           ; find it (returning from there)
+
+; Does:  The motion ;: the last f, F, t or T again, the same way.
+; Wants: have_last_find, last_find_type, last_find_char.
+; Gives: As find_char; carry set if there was none yet.
 motion_find_again
         lda have_last_find
         beq .fail               ; there was no f, F, t or T yet
         lda last_find_type      ; the same way
         sta find_type
         jmp find_char           ; find it (returning from there)
+
+; Does:  The motion ,: the last f, F, t or T again, the other way.
+; Wants: have_last_find, last_find_type, last_find_char.
+; Gives: As find_char; carry set if there was none yet.
 motion_find_again_back
         lda have_last_find
         beq .fail               ; there was no f, F, t or T yet
@@ -921,8 +1050,11 @@ motion_find_again_back
 .fail   sec
         rts
 
-; Find the count'th last_find_char in the cursor's line, as find_type
-; says.
+; Does:  Finds the count'th last_find_char in the cursor's line, the way
+;        find_type says (forward or back, on it or next to it).
+; Wants: last_find_char, find_type; LINE_BUF, cursor_col; times_byte.
+; Gives: Carry clear, motion_col and motion_type (f and t inclusive, F
+;        and T not); carry set if there are not that many.
 !zone find_char
 find_char
 .left = scratch4                ; how many more to find
@@ -975,15 +1107,28 @@ find_char
 .fail   sec
         rts
 
-; n: the last search again, the same way; N: the other way.
+; Does:  The motion n: the last search again, the same way.
+; Wants: last_search_dir; as motion_search.
+; Gives: As motion_search.
 !zone motion_search_zone
 motion_search_next
         lda last_search_dir
         jmp motion_search       ; search that way
+
+; Does:  The motion N: the last search again, the other way (it goes on
+;        into motion_search).
+; Wants: last_search_dir; as motion_search.
+; Gives: As motion_search.
 motion_search_prev
         lda last_search_dir
         eor #SEARCH_REVERSE
-; Search for the count'th match of the last pattern, in direction A.
+
+; Does:  Searches for the count'th match of the last pattern, from the
+;        cursor.
+; Wants: A = the direction; search_pattern/search_len; times_byte; the
+;        cursor.
+; Gives: Carry clear and motion_line, motion_col = the match; carry set,
+;        and a message, if there is no pattern or no match.
 motion_search
         sta search_dir
         lda search_len
@@ -1024,7 +1169,10 @@ motion_search
 ; a position: pos_line and pos_col, with the line's record at
 ; pos_line_ptr and its length in pos_line_len.
 !zone position
-; Start at the cursor.
+
+; Does:  Starts a position (for word motions) at the cursor.
+; Wants: cursor_line, cursor_col.
+; Gives: pos_line, pos_col; its line found (see pos_load_line).
 pos_start
         lda cursor_line
         sta pos_line
@@ -1032,7 +1180,10 @@ pos_start
         sta pos_line+1
         lda cursor_col
         sta pos_col
-; Find pos_line's record and length.
+
+; Does:  Finds the position's line image and length.
+; Wants: pos_line.
+; Gives: pos_line_ptr, pos_line_len.
 pos_load_line
         lda pos_line
         sta line_no
@@ -1048,8 +1199,10 @@ pos_load_line
         sta pos_line_len
         rts
 
-; A = the class of the character at the position (CLASS_EMPTY_LINE on an
-; empty line).
+; Does:  Tells the class of the character at the position.
+; Wants: pos_line_ptr, pos_line_len, pos_col; big_word.
+; Gives: A = its class (see char_class), or CLASS_EMPTY_LINE on an empty
+;        line.
 pos_char_class
         lda pos_line_len
         bne .not_empty          ; a line with characters
@@ -1061,9 +1214,12 @@ pos_char_class
         adc #IMAGE_TEXT
         tay
         lda (pos_line_ptr),y
-; A = the class of character A: a blank, a word character, or another
-; (with W, B and E, big_word set, everything but a blank is a word
-; character). X and Y are kept.
+
+; Does:  Tells a character's class: a blank, a word character (a letter,
+;        digit or _), or another; with W, B and E (big_word set)
+;        everything but a blank is a word character.
+; Wants: A = the character; big_word.
+; Gives: A = CLASS_BLANK, CLASS_WORD or CLASS_OTHER. X and Y are kept.
 char_class
         cmp #PET_SPACE
         beq .blank              ; a space
@@ -1098,9 +1254,11 @@ char_class
 .blank  lda #CLASS_BLANK
         rts
 
-; Move the position one character forward, onto the next line after
-; the end of a line (pos_crossed is set then). Returns with carry set at
-; the end of the text.
+; Does:  Moves the position one character forward, onto the next line
+;        after the end of a line.
+; Wants: pos_line, pos_col, pos_line_len; total_lines.
+; Gives: Carry clear and the position moved (pos_crossed = 1 if it went
+;        onto the next line); carry set at the end of the text.
 pos_forward
 .next_line_no = scratch5        ; the next line's number (2 bytes)
         lda #0
@@ -1141,9 +1299,11 @@ pos_forward
         sec
         rts
 
-; Move the position one character back, onto the last character of the
-; line before from the start of a line (pos_crossed is set then).
-; Returns with carry set at the start of the text.
+; Does:  Moves the position one character back, onto the last character
+;        of the line before from the start of a line.
+; Wants: pos_line, pos_col.
+; Gives: Carry clear and the position moved (pos_crossed = 1 if it went
+;        onto the line before); carry set at the start of the text.
 pos_backward
         lda #0
         sta pos_crossed
@@ -1176,7 +1336,9 @@ pos_backward
         sec
         rts
 
-; The motion ends at the position.
+; Does:  Makes the motion end at the position.
+; Wants: pos_line, pos_col.
+; Gives: motion_line, motion_col.
 pos_to_motion
         lda pos_line
         sta motion_line
@@ -1186,12 +1348,19 @@ pos_to_motion
         sta motion_col
         rts
 
-; w: to the start of the count'th word on; W: the same with words
-; separated by blanks only.
+; Does:  The motion w: to the start of the count'th word on (it goes on
+;        into motion_big_word's code with big_word = 0).
+; Wants: As motion_big_word.
+; Gives: As motion_big_word.
 !zone motion_word
 motion_word
         lda #0
         beq .start              ; (always taken)
+
+; Does:  The motion W: as w, with words separated by blanks only.
+; Wants: The cursor; times_byte; for_operator (see word_forward_once).
+; Gives: Carry clear and motion_line, motion_col (not inclusive); at the
+;        end of the text it stops there.
 motion_big_word
         lda #1
 .start  sta big_word
@@ -1210,9 +1379,12 @@ motion_big_word
         clc
         rts
 
-; Move the position to the start of the next word (an empty line counts
-; as a word). Returns with carry set at the end of the text (for an
-; operator, the position is then past the end of the last line).
+; Does:  Moves the position to the start of the next word (an empty line
+;        counts as a word).
+; Wants: The position (pos_ variables); big_word; for_operator.
+; Gives: Carry clear and the position there; carry set at the end of the
+;        text (for an operator, the position is then past the end of the
+;        last line).
 !zone word_forward_once
 word_forward_once
         jsr pos_char_class      ; what is the position on?
@@ -1261,12 +1433,19 @@ word_forward_once
         sec
         rts
 
-; e: to the end of the count'th word on; E: the same with words
-; separated by blanks only.
+; Does:  The motion e: to the end of the count'th word on (it goes on into
+;        motion_big_word_end's code with big_word = 0).
+; Wants: As motion_big_word_end.
+; Gives: As motion_big_word_end.
 !zone motion_word_end
 motion_word_end
         lda #0
         beq .start              ; (always taken)
+
+; Does:  The motion E: as e, with words separated by blanks only.
+; Wants: The cursor; times_byte.
+; Gives: Carry clear and motion_line, motion_col (inclusive); at the end
+;        of the text it stops there.
 motion_big_word_end
         lda #1
 .start  sta big_word
@@ -1285,8 +1464,11 @@ motion_big_word_end
         clc
         rts
 
-; Move the position to the end of the next word. Returns with carry set
-; at the end of the text.
+; Does:  Moves the position to the end of the next word (at least one
+;        character on; blanks and empty lines are skipped).
+; Wants: The position (pos_ variables); big_word.
+; Gives: Carry clear and the position there; carry set at the end of the
+;        text.
 !zone word_end_once
 word_end_once
         jsr pos_forward         ; at least one character on
@@ -1325,12 +1507,19 @@ word_end_once
         sec
         rts
 
-; b: back to the start of the count'th word before; B: the same with
-; words separated by blanks only.
+; Does:  The motion b: back to the start of the count'th word before (it
+;        goes on into motion_big_word_back's code with big_word = 0).
+; Wants: As motion_big_word_back.
+; Gives: As motion_big_word_back.
 !zone motion_word_back
 motion_word_back
         lda #0
         beq .start              ; (always taken)
+
+; Does:  The motion B: as b, with words separated by blanks only.
+; Wants: The cursor; times_byte.
+; Gives: Carry clear and motion_line, motion_col; at the start of the text
+;        it stops there.
 motion_big_word_back
         lda #1
 .start  sta big_word
@@ -1349,8 +1538,11 @@ motion_big_word_back
         clc
         rts
 
-; Move the position back to the start of the word before (an empty line
-; counts as a word). Returns with carry set at the start of the text.
+; Does:  Moves the position back to the start of the word before (an
+;        empty line counts as a word).
+; Wants: The position (pos_ variables); big_word.
+; Gives: Carry clear and the position there; carry set at the start of the
+;        text.
 !zone word_back_once
 word_back_once
         jsr pos_backward        ; at least one character back
@@ -1389,7 +1581,13 @@ word_back_once
 ; The operators d, c and y: they act on the text a motion goes over
 ; (dw, c$, y3j ...), or on whole lines when doubled (dd, cc, yy).
 ;======================================================================
-; d, c or y: take the motion (and a count before it), then act.
+; Does:  The operators d, c and y: takes a count and a motion (dd, cc, yy
+;        for whole lines; a count before and after multiply, as 2d3w),
+;        then acts on the characters or the lines it goes over. cw and cW
+;        act like ce and cE.
+; Wants: command_key = d, c or y; typed_count, has_count; the cursor.
+; Gives: The text changed or yanked (see operate_on_chars and
+;        operate_on_lines); nothing for a motion that fails.
 !zone command_operator
 command_operator
         lda command_key
@@ -1489,8 +1687,10 @@ command_operator
         jmp operate_on_lines    ; act on them
 .done   rts
 
-; The range of count lines from the cursor's: range_first, range_last
-; (not past the last line).
+; Does:  Works out the range of count lines from the cursor's (not past
+;        the last line).
+; Wants: cursor_line, times, total_lines.
+; Gives: range_first, range_last; motion_line = range_last.
 !zone count_lines_range
 count_lines_range
         lda cursor_line
@@ -1516,7 +1716,10 @@ count_lines_range
         sta range_last+1
         rts
 
-; The count becomes operator_count times the count (at most COUNT_MAX).
+; Does:  Makes the count the product of the count before an operator and
+;        the count after it (at most COUNT_MAX).
+; Wants: operator_count, typed_count.
+; Gives: typed_count.
 !zone multiply_counts
 multiply_counts
 .second_count = byte_count      ; (shared counter) the count typed after the operator
@@ -1556,10 +1759,12 @@ multiply_counts
         sta typed_count+1
 .done   rts
 
-; The characters a motion goes over within the cursor's line: from
-; char_start up to (not with) char_end. A motion onto another line stops
-; at the start or the end of this one. Returns with carry set if there
-; are none.
+; Does:  Works out the characters a motion goes over within the cursor's
+;        line (an inclusive motion takes the last one too). A motion onto
+;        another line stops at the start or the end of this one.
+; Wants: motion_line, motion_col, motion_type; the cursor; LINE_BUF.
+; Gives: Carry clear and char_start, char_end (not included); carry set
+;        if there are none.
 !zone char_range
 char_range
         lda motion_line         ; does the motion stay in the line?
@@ -1617,7 +1822,12 @@ char_range
 .empty  sec                     ; report: no range
         rts
 
-; d, c or y on the characters from char_start to char_end in LINE_BUF.
+; Does:  d, c or y on characters of the cursor's line: all three yank
+;        them; d and c delete them (one change, for undo), and c goes on
+;        into insert mode.
+; Wants: operator_key; char_start, char_end; LINE_BUF.
+; Gives: The register holding them; the cursor at char_start; for c,
+;        insert mode (which returns when it ends).
 !zone operate_on_chars
 operate_on_chars
         jsr yank_chars          ; all three yank them
@@ -1647,7 +1857,10 @@ operate_on_chars
         lda #MODE_INSERT
         jmp insert_mode         ; (returning from there)
 
-; Delete the characters from char_start up to char_end from LINE_BUF.
+; Does:  Deletes characters from LINE_BUF: the rest of the line moves
+;        down over them.
+; Wants: char_start, char_end (not included).
+; Gives: LINE_BUF shorter.
 !zone delete_chars
 delete_chars
         ldx char_start
@@ -1664,7 +1877,9 @@ delete_chars
 .moved  stx LINE_BUF+IMAGE_LEN  ; the new length
         rts
 
-; Begin a change to the cursor's line (one line, for undo).
+; Does:  Begins a change to the cursor's line (one line, for undo).
+; Wants: cursor_line.
+; Gives: As change_begin; line_no = cursor_line, line_count = 1.
 !zone begin_line_change
 begin_line_change
         lda cursor_line
@@ -1677,7 +1892,12 @@ begin_line_change
         sta line_count+1
         jmp change_begin        ; (returning from there)
 
-; d, c or y on the lines from range_first to range_last.
+; Does:  d, c or y on whole lines: all three yank them; d deletes them
+;        ("3 fewer lines"), y says "3 lines yanked", c replaces them by one
+;        empty line and goes on into insert mode.
+; Wants: operator_key; range_first, range_last.
+; Gives: The register holding them (if they fit); the text changed; the
+;        cursor on the right line.
 !zone operate_on_lines
 operate_on_lines
         sec                     ; how many lines: last - first + 1
@@ -1788,8 +2008,10 @@ operate_on_lines
         lda #MODE_INSERT
         jmp insert_mode         ; insert text in it (returning from there)
 
-; Show "<range_lines><the message at X/Y>" ("3 fewer lines"), but only
-; for 3 lines or more, as vi does.
+; Does:  Shows "<lines><message>" ("3 fewer lines"), but only for 3 lines
+;        or more, as vi does.
+; Wants: range_lines; X/Y = the message's text (low/high).
+; Gives: The status message (or none).
 !zone show_lines_message
 show_lines_message
 .show_from = 3                  ; fewer lines than this get no message
@@ -1812,8 +2034,11 @@ show_lines_message
         ldy lines_message+1
         jmp message_add         ; and the message (returning from there)
 
-; Delete the lines from range_first on, range_lines of them, as one
-; change. Deleting every line leaves one empty line.
+; Does:  Deletes a run of lines, as one change: their records are given
+;        back (but not those undo needs) and they leave the index.
+;        Deleting every line leaves one empty line.
+; Wants: range_first; range_lines = how many.
+; Gives: The lines gone; total_lines less; LINE_BUF emptied.
 !zone delete_lines
 delete_lines
         lda range_first
@@ -1849,9 +2074,10 @@ delete_lines
 .some   jsr index_delete        ; they leave the index
         jmp change_end          ; done (returning from there)
 
-; Give back the records of the lines from line_no on, line_count of
-; them, but not the ones undo still needs. line_no and line_count are
-; kept.
+; Does:  Gives back the records of a run of lines, but not the ones undo
+;        still needs.
+; Wants: line_no = the first, line_count = how many.
+; Gives: The records on the free stack; line_no and line_count kept.
 !zone free_range_records
 free_range_records
         lda line_no
@@ -1895,9 +2121,11 @@ free_range_records
         sta line_no+1
         rts
 
-; cw and cW: change to the end of the word (count words), as vi does
-; (not to the start of the next one, as w would). On a blank or an empty
-; line, they change count characters, as cl.
+; Does:  cw and cW: change to the end of the word (count words), as vi
+;        does (not to the start of the next one, as w would). On a blank
+;        or an empty line, they change count characters, as cl.
+; Wants: motion_key (w or W); the cursor; LINE_BUF; times_byte.
+; Gives: As operate_on_chars (the characters changed, insert mode).
 !zone change_word
 change_word
         lda #0                  ; cW: words separated by blanks only
@@ -1979,7 +2207,10 @@ change_word
 ; Simple editing commands
 ;======================================================================
 !zone delete_change_commands
-; x: delete count characters from the cursor's on.
+
+; Does:  The command x: deletes count characters from the cursor's on.
+; Wants: The cursor; LINE_BUF; times_byte.
+; Gives: As operate_on_chars (the register holds them).
 command_delete_char
         lda LINE_BUF+IMAGE_LEN
         beq .done               ; an empty line: nothing to delete
@@ -1998,7 +2229,9 @@ command_delete_char
         jmp operate_on_chars    ; (returning from there)
 .done   rts                     ; (X and D end here too when there is nothing to do)
 
-; X: delete count characters before the cursor.
+; Does:  The command X: deletes count characters before the cursor.
+; Wants: The cursor; LINE_BUF; times_byte.
+; Gives: As operate_on_chars (the register holds them).
 command_delete_char_back
         lda cursor_col
         beq .done               ; in column 0: nothing before it
@@ -2013,7 +2246,9 @@ command_delete_char_back
         sta operator_key
         jmp operate_on_chars    ; (returning from there)
 
-; D: delete to the end of the line.
+; Does:  The command D: deletes to the end of the line.
+; Wants: The cursor; LINE_BUF.
+; Gives: As operate_on_chars (the register holds them).
 command_delete_to_end
         lda cursor_col          ; from the cursor
         sta char_start
@@ -2026,7 +2261,9 @@ command_delete_to_end
         sta operator_key
         jmp operate_on_chars    ; (returning from there)
 
-; C: change to the end of the line.
+; Does:  The command C: changes to the end of the line.
+; Wants: The cursor; LINE_BUF.
+; Gives: As operate_on_chars (insert mode).
 command_change_to_end
         lda cursor_col          ; from the cursor
         sta char_start
@@ -2036,8 +2273,10 @@ command_change_to_end
         sta operator_key
         jmp operate_on_chars    ; (returning from there)
 
-; s: change count characters from the cursor's on (on an empty line,
-; just insert).
+; Does:  The command s: changes count characters from the cursor's on (on
+;        an empty line, just inserts).
+; Wants: The cursor; LINE_BUF; times_byte.
+; Gives: As operate_on_chars (insert mode).
 command_substitute_chars
         lda #KEY_C              ; change them, as c would
         sta operator_key
@@ -2061,22 +2300,30 @@ command_substitute_chars
         sta char_end
         jmp operate_on_chars    ; (returning from there)
 
-; S: change count whole lines, as cc does.
+; Does:  The command S: changes count whole lines, as cc does.
+; Wants: The cursor; times.
+; Gives: As operate_on_lines.
 command_substitute_lines
         lda #KEY_C
         sta operator_key
         jsr count_lines_range   ; count lines from the cursor's
         jmp operate_on_lines    ; change them (returning from there)
 
-; Y: yank count whole lines, as yy does.
+; Does:  The command Y: yanks count whole lines, as yy does.
+; Wants: The cursor; times.
+; Gives: As operate_on_lines.
 command_yank_lines
         lda #KEY_Y
         sta operator_key
         jsr count_lines_range   ; count lines from the cursor's
         jmp operate_on_lines    ; yank them (returning from there)
 
-; r: replace count characters with the next key typed (r RETURN splits
-; the line there).
+; Does:  The command r: replaces count characters with the next key typed
+;        (CTRL+V: any character, by its code; ESC: none); r RETURN splits
+;        the line there instead.
+; Wants: The cursor; LINE_BUF; times_byte.
+; Gives: The characters replaced (one change, for undo), the cursor on the
+;        last one; nothing if there are not that many.
 !zone command_replace_char
 command_replace_char
         jsr get_key             ; the character to put
@@ -2131,8 +2378,11 @@ command_replace_char
         sta want_col
 .done   rts
 
-; ~ (the pound key, as the C64 has no ~): switch count characters
-; between small and capital letters, moving past them.
+; Does:  The command ~ (the pound key, as the C64 has no ~): switches
+;        count characters between small and capital letters, moving past
+;        them.
+; Wants: The cursor; LINE_BUF; times_byte.
+; Gives: The characters switched (one change); cursor_col past them.
 !zone command_toggle_case
 command_toggle_case
 .left = scratch4                ; characters still to switch
@@ -2165,8 +2415,10 @@ command_toggle_case
         jmp change_end          ; done (returning from there)
 .done   rts
 
-; A small letter in A becomes a capital, a capital becomes small; other
-; characters stay as they are.
+; Does:  Turns a small letter into a capital and a capital into a small
+;        letter (both PETSCII sets of capitals); other characters stay.
+; Wants: A = the character.
+; Gives: A = the character switched.
 toggle_case
         cmp #PET_LETTER_A
         bcc .not_letter         ; below the letters
@@ -2191,7 +2443,10 @@ toggle_case
 .not_letter
         rts
 
-; J: join count lines (at least 2) into one.
+; Does:  The command J: joins count lines (at least 2, at most to the
+;        last) into one, as vi does (see join_next_line).
+; Wants: The cursor; times_byte; total_lines.
+; Gives: The lines joined (one change); nothing if there is no line below.
 !zone command_join
 command_join
 .lines_left = scratch3          ; the lines from the cursor's to the end
@@ -2239,10 +2494,13 @@ command_join
         sta redraw_from         ; redraw the whole screen
 .done   rts
 
-; Join the line after the cursor's onto LINE_BUF as vi does: its leading
-; blanks go, and one space comes between the two (none if this line is
-; empty or ends in a space, or the next has only blanks). Returns with
-; carry set, and a message, if the line would be too long.
+; Does:  Joins the line after the cursor's onto LINE_BUF as vi does: its
+;        leading blanks go, and one space comes between the two (none if
+;        this line is empty or ends in a space, or the next has only
+;        blanks); the next line leaves the text.
+; Wants: LINE_BUF = the cursor's line; cursor_line.
+; Gives: Carry clear and the lines joined, the cursor where they meet;
+;        carry set, and a message, if the line would be too long.
 !zone join_next_line
 join_next_line
 .next_len   = scratch3          ; the next line's length
@@ -2350,12 +2608,19 @@ join_next_line
         rts
 
 ;----------------------------------------------------------------------
-; p: put the register's text after the cursor (lines: below its line);
-; P: before it (lines: above).
+; Does:  The command p: puts the register's text after the cursor (lines:
+;        below its line). It goes on into command_put_before's code.
+; Wants: The register (yank_type); the cursor; times.
+; Gives: As put_lines or put_chars; "nothing in register" if it is empty.
 !zone command_put
 command_put_after
         lda #0
         beq .put                ; (always taken)
+
+; Does:  The command P: puts the register's text before the cursor
+;        (lines: above its line).
+; Wants: The register (yank_type); the cursor; times.
+; Gives: As put_lines or put_chars; "nothing in register" if it is empty.
 command_put_before
         lda #1
 .put    sta put_before
@@ -2369,8 +2634,11 @@ command_put_before
         bne put_lines           ; whole lines
         jmp put_chars           ; characters (returning from there)
 
-; Put count copies of the yanked lines below (or, with P, above) the
-; cursor's line.
+; Does:  Puts count copies of the yanked lines below (or, with P, above)
+;        the cursor's line, as one change; "3 more lines".
+; Wants: The register (lines); put_before; times; the cursor.
+; Gives: The lines put, the cursor on the first one's first non-blank; a
+;        message if they do not fit (too many lines, REL file full).
 put_lines
 .copies     = scratch5          ; copies still to count (2 bytes)
 .lines_left = scratch5          ; lines of this copy still to put (2 bytes)
@@ -2599,8 +2867,11 @@ put_lines
         ldy #>m_more_lines
         jmp show_lines_message  ; "3 more lines" (returning from there)
 
-; Put count copies of the yanked characters after (or, with P, at) the
-; cursor.
+; Does:  Puts count copies of the yanked characters after (or, with P, at)
+;        the cursor, as one change.
+; Wants: The register (characters); put_before; times_byte; LINE_BUF.
+; Gives: The characters put, the cursor on the last one; a message if the
+;        line would be too long.
 !zone put_chars
 put_chars
 .total       = scratch5         ; the characters put (2 bytes)
@@ -2695,8 +2966,12 @@ put_chars
         jmp message_set         ; "line too long" (returning from there)
 
 ;----------------------------------------------------------------------
-; u: undo the last change (vi style: only the last one; u again redoes
-; it). CTRL-R: redo it.
+; Does:  The command u: undoes the last change (vi style: only the last
+;        one; u again redoes it). The cursor goes where it was before the
+;        change.
+; Wants: The undo state.
+; Gives: The text as before the change; a message if there is nothing to
+;        undo, or no room for the lines.
 !zone command_undo
 command_undo
         lda undo_valid
@@ -2718,6 +2993,12 @@ command_undo
 .oldest ldx #<m_oldest_change
         ldy #>m_oldest_change
         jmp message_set         ; "already at oldest change" (returning from there)
+
+; Does:  The command CTRL+R: redoes the change undone; the cursor goes to
+;        the start of the change.
+; Wants: The undo state.
+; Gives: The change again; a message if there is nothing to redo, or no
+;        room for the lines.
 command_redo
         lda undo_valid
         beq .newest             ; nothing to redo
@@ -2745,8 +3026,12 @@ command_redo
         ldy #>m_too_many_lines
         jmp message_set         ; "too many lines" (returning from there)
 
-; .: repeat the last change, by typing its keys again (a new count
-; replaces the one it had).
+; Does:  The command .: repeats the last change by typing its keys again
+;        (from the replay queue); a new count replaces the one it had.
+; Wants: dot_repeat_keys/dot_repeat_len, dot_repeat_count; has_count,
+;        typed_count.
+; Gives: The keys queued for get_key (the change itself happens as they
+;        are read).
 !zone command_repeat
 command_repeat
         lda dot_repeat_len
@@ -2792,7 +3077,10 @@ command_repeat
 ; Insert mode
 ;======================================================================
 !zone insert_commands
-; i: insert text before the cursor (count times).
+
+; Does:  The command i: inserts text before the cursor (count times).
+; Wants: The cursor; times_byte.
+; Gives: As insert_mode.
 command_insert
         jsr begin_line_change   ; a change to this line (for undo)
         lda times_byte          ; the text typed goes in count times
@@ -2801,13 +3089,20 @@ command_insert
         sta insert_repeat_prefix
         lda #MODE_INSERT
         jmp insert_mode         ; (returning from there)
-; a: insert text after the cursor.
+
+; Does:  The command a: inserts text after the cursor.
+; Wants: The cursor; LINE_BUF; times_byte.
+; Gives: As insert_mode.
 command_append
         lda LINE_BUF+IMAGE_LEN
         beq command_insert      ; an empty line: at column 0
         inc cursor_col          ; after the cursor
         jmp command_insert      ; insert there
-; I: insert text before the line's first character that is not a blank.
+
+; Does:  The command I: inserts text before the line's first character
+;        that is not a blank.
+; Wants: LINE_BUF; times_byte.
+; Gives: As insert_mode.
 command_insert_at_text
         lda #<LINE_BUF
         sta rec_ptr
@@ -2816,12 +3111,18 @@ command_insert_at_text
         jsr first_non_blank     ; which column is it?
         sta cursor_col
         jmp command_insert      ; insert there
-; A: insert text at the end of the line.
+
+; Does:  The command A: inserts text at the end of the line.
+; Wants: LINE_BUF; times_byte.
+; Gives: As insert_mode.
 command_append_at_end
         lda LINE_BUF+IMAGE_LEN
         sta cursor_col
         jmp command_insert      ; insert there
-; R: type over the text (replace mode).
+
+; Does:  The command R: types over the text (replace mode).
+; Wants: The cursor.
+; Gives: As insert_mode.
 command_replace_mode
         jsr begin_line_change   ; a change to this line (for undo)
         lda #1                  ; the text typed goes in once
@@ -2831,7 +3132,11 @@ command_replace_mode
         lda #MODE_REPLACE
         jmp insert_mode         ; (returning from there)
 
-; o: open a new line below the cursor's and insert text in it; O: above.
+; Does:  The command o: opens a new line below the cursor's and inserts
+;        text in it. A last line with no RETURN gets one, and the new
+;        line takes over the flag.
+; Wants: The cursor; LINE_BUF; total_lines.
+; Gives: As insert_mode; "too many lines" if the text cannot take one.
 !zone command_open
 command_open_below
         jsr check_room_for_line ; can the text take another line?
@@ -2871,6 +3176,10 @@ command_open_below
         jmp open_line_here      ; open it (returning from there)
 .done   rts                     ; (O ends here too when there is no room)
 
+; Does:  The command O: opens a new line above the cursor's and inserts
+;        text in it.
+; Wants: The cursor; total_lines.
+; Gives: As insert_mode; "too many lines" if the text cannot take one.
 command_open_above
         jsr check_room_for_line ; can the text take another line?
         bcs .done               ; no
@@ -2883,8 +3192,11 @@ command_open_above
         sta line_count+1
         sta new_line_flags
         jsr change_begin        ; (begun)
-; Insert an empty line at cursor_line (with new_line_flags) and go into
-; insert mode on it.
+
+; Does:  Inserts an empty line at the cursor's line and goes into insert
+;        mode on it.
+; Wants: cursor_line; new_line_flags; the change begun.
+; Gives: As insert_mode.
 open_line_here
         lda #0
         sta line_buf_valid
@@ -2915,8 +3227,9 @@ open_line_here
         lda #MODE_INSERT
         jmp insert_mode         ; (returning from there)
 
-; Can the text take another line? Returns with carry set, and a message,
-; if it cannot.
+; Does:  Tells whether the text can take another line (MAX_LINES).
+; Wants: total_lines.
+; Gives: Carry clear if it can; carry set, and "too many lines", if not.
 check_room_for_line
         lda total_lines
         cmp #<MAX_LINES
@@ -2929,9 +3242,14 @@ check_room_for_line
         sec
 .room   rts
 
-; Insert mode (and replace mode, A = the mode): take keys and put them
-; into the text until ESC. The change has begun already. The keys typed
-; are kept, so that a count can type them again.
+; Does:  Insert mode (and replace mode): takes keys and puts them into
+;        the text until ESC; RETURN splits the line, DEL deletes (or
+;        joins), the cursor keys move, CTRL+V takes any character. The
+;        keys typed are kept, so that a count can type them again.
+; Wants: A = MODE_INSERT or MODE_REPLACE; the change begun; insert_times
+;        (how often the text goes in), insert_repeat_prefix.
+; Gives: The text typed in, the change ended; the cursor back onto the
+;        last character typed, as vi does.
 !zone insert_mode
 insert_mode
         sta mode
@@ -3071,9 +3389,11 @@ insert_mode
         sta want_col
         rts
 
-; Keep the key typed (A) for a count to type again; A is kept. A key
-; typed with CTRL-V that insert mode would act on is kept with a CTRL-V
-; before it.
+; Does:  Keeps a key typed with CTRL+V for a count to type again: a key
+;        that insert mode would act on is kept with a CTRL+V before it (it
+;        goes on into insert_record_key).
+; Wants: A = the key.
+; Gives: As insert_record_key.
 !zone insert_record
 insert_record_literal
         cmp #KEY_ESC
@@ -3098,6 +3418,11 @@ insert_record_literal
         lda #KEY_CTRL_V
         jsr insert_record_key   ; a CTRL-V first
         pla
+
+; Does:  Keeps a key typed in insert mode, for a count to type again; with
+;        too many keys, the text cannot be typed again.
+; Wants: A = the key; insert_len, insert_repeatable.
+; Gives: insert_text/insert_len with it added. A is kept.
 insert_record_key
         pha                     ; (keeping the key)
         lda insert_repeatable
@@ -3115,8 +3440,12 @@ insert_record_key
 .done   pla
         rts
 
-; Type character A at the cursor: put it in (insert mode), or over the
-; character there (replace mode; at the end of the line it goes in).
+; Does:  Types a character at the cursor: puts it in (insert mode), or
+;        over the character there (replace mode; at the end of the line it
+;        goes in).
+; Wants: A = the character; mode; LINE_BUF; cursor_col.
+; Gives: LINE_BUF changed, the cursor after it; "line too long" if it
+;        does not fit.
 !zone insert_char
 insert_char
 .char = scratch3                ; the character
@@ -3159,9 +3488,11 @@ insert_char
         ldy #>m_line_too_long
         jmp message_set         ; "line too long" (returning from there)
 
-; DEL in insert mode: delete the character before the cursor; at the
-; start of a line, join the line onto the one above (in replace mode,
-; just move left).
+; Does:  DEL in insert mode: deletes the character before the cursor; at
+;        the start of a line, joins the line onto the one above (in
+;        replace mode, just moves left).
+; Wants: mode; the cursor; LINE_BUF; the change begun.
+; Gives: The text changed; a message if the join does not fit.
 !zone insert_backspace
 insert_backspace
         lda cursor_col
@@ -3278,9 +3609,11 @@ insert_backspace
         ldy #>m_line_too_long
         jmp message_set         ; "line too long" (returning from there)
 
-; Make the change start one line further up (backspace joins a line onto
-; the one above): undo keeps that line's record too. Returns with carry
-; set if the undo list is full.
+; Does:  Makes the change start one line further up (DEL joins a line onto
+;        the one above): undo keeps that line's record too.
+; Wants: The undo state of the change.
+; Gives: Carry clear and undo_line one less, undo_old one more; carry set
+;        if the undo list is full.
 !zone extend_change_up
 extend_change_up
         lda undo_old            ; is the undo list full?
@@ -3328,8 +3661,10 @@ extend_change_up
 .full   sec                     ; report: the undo list is full
         rts
 
-; RETURN in insert mode: split the line at the cursor; the cursor goes
-; to the start of the new line.
+; Does:  RETURN in insert mode: splits the line at the cursor; the cursor
+;        goes to the start of the new line.
+; Wants: The cursor; LINE_BUF; total_lines.
+; Gives: Two lines; "too many lines" if the text cannot take one more.
 !zone split_line
 split_line
         jsr check_room_for_line ; can the text take another line?
@@ -3390,21 +3725,28 @@ split_line
         sta redraw_from         ; redraw the whole screen
 .done   rts
 
-; Some tables live in RAM that is hidden under the ROMs and the I/O
-; chips: the yank register and the chains' record lists under the
-; KERNAL ROM, the undo list and the free record stack under the I/O
-; chips (see YANK_BUF, UNDO_LIST). hidden_ram_on switches the ROMs and
-; the I/O chips out, with interrupts off (their handler is in the ROM),
-; so that all of that RAM can be read and written; hidden_ram_off
-; switches them back in. Nothing between the two may call the KERNAL or
-; touch the I/O chips. (Writes reach the RAM under the KERNAL even with
-; the ROM in; those under the I/O chips do not.) A is changed.
+; Does:  Some tables live in RAM hidden under the ROMs and the I/O chips:
+;        the yank register and the chains' record lists under the KERNAL
+;        ROM, the undo list and the free record stack under the I/O chips
+;        (see YANK_BUF, UNDO_LIST). This switches the ROMs and the I/O
+;        chips out, with interrupts off (their handler is in the ROM), so
+;        that all of that RAM can be read and written. Nothing before
+;        hidden_ram_off may call the KERNAL or touch the I/O chips.
+;        (Writes reach the RAM under the KERNAL even with the ROM in;
+;        those under the I/O chips do not.)
+; Wants: Nothing.
+; Gives: All RAM; interrupts off. A is changed.
 !zone hidden_ram
 hidden_ram_on
         sei
         lda #MEMORY_ALL_RAM
         sta CPU_PORT
         rts
+
+; Does:  Switches the KERNAL ROM and the I/O chips back in, and the
+;        interrupts on.
+; Wants: hidden_ram_on before it.
+; Gives: The KERNAL and the I/O chips. A is changed.
 hidden_ram_off
         lda #MEMORY_KERNAL_IO
         sta CPU_PORT

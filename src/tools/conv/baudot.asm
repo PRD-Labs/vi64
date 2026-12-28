@@ -45,8 +45,11 @@ B_SHIFTS        = B_NEEDS_LETTERS|B_NEEDS_FIGURES
         !word emit, program_vars_end ; made for this CONV
         jmp baudot_reader       ; read all of the source
 
-; Read Baudot: the low 5 bits of each byte are a code; LTRS and FIGS
-; shift; LF ends a line (CR only returns the carriage, NUL is nothing).
+; Does:  The reader for Baudot (ITA2 or US TTY): the low 5 bits of each
+;        byte are a code; LTRS and FIGS shift; LF ends a line (CR only
+;        returns the carriage, NUL is nothing).
+; Wants: The source open (in_byte); in_option (ITA2 or US TTY).
+; Gives: The text emitted as PETSCII, to the end of the file.
 !zone baudot_reader
 baudot_reader
         lda #B_LTRS             ; letters to start with
@@ -60,7 +63,10 @@ baudot_reader
         jmp .next_byte          ; on to the next
 .done   rts
 
-; One Baudot code (in A).
+; Does:  Takes one Baudot code: a shift, nothing, or a character in the
+;        shift in force.
+; Wants: A = the code (0 to 31); in_shift.
+; Gives: The character emitted (or in_shift changed).
 !zone baudot_in
 baudot_in
         cmp #B_NUL
@@ -112,14 +118,19 @@ module_end = in_shift+1
         jmp baudot_start        ; the start of the file (each pass)
         jmp do_nothing          ; its end
 
-; Write Baudot: LTRS first, then FIGS or LTRS whenever the shift must
-; change; a line ends with CR LF; what Baudot lacks becomes "?".
+; Does:  The start of a Baudot file: LTRS first.
+; Wants: Nothing.
+; Gives: LTRS written; out_shift = letters.
 baudot_start
         lda #B_NEEDS_LETTERS    ; letters to start with
         sta out_shift
         lda #B_LTRS
         jmp out_byte            ; and say so (and return from there)
 
+; Does:  The writer for Baudot: FIGS or LTRS whenever the shift must
+;        change; a line ends with CR LF; what Baudot lacks becomes "?".
+; Wants: A = a PETSCII character; out_shift; out_option.
+; Gives: Its codes written (see out_byte); out_shift.
 !zone baudot_writer
 baudot_writer
         cmp #PET_RETURN

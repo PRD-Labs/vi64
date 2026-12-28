@@ -71,7 +71,10 @@ PET_POUND       = $5c
 
 token_ptr       = screen_ptr    ; (shared pointer) a keyword
 
-; Read Spectrum text, or a Tasword Two file.
+; Does:  The reader for the ZX Spectrum: its text (see text_byte), or a
+;        Tasword Two file (see tasword_reader).
+; Wants: The source open (in_byte); in_option (0: text, else Tasword).
+; Gives: The text emitted as PETSCII.
 !zone spectrum_reader
 spectrum_reader
         lda #PET_RETURN
@@ -92,7 +95,14 @@ spectrum_reader
 .end_of_file
         jmp reverse_ends        ; reverse ends with the file (and return)
 
-; One byte of Spectrum text, in A.
+; Does:  Takes one byte of Spectrum text: CR, LF or CR LF end a line; INK
+;        gives a colour code, INVERSE reversed text, the other colour
+;        controls are dropped with their numbers; AT and the Spectrum's TAB
+;        are dropped with their two numbers, a number's 5 bytes are
+;        skipped; ASCII's TAB goes to the next tab stop; other controls are
+;        dropped; characters go to spectrum_char.
+; Wants: A = the byte; rd_skip, rd_cr, rd_inverse.
+; Gives: What it stands for emitted; rd_skip, rd_cr, rd_inverse.
 !zone text_byte
 text_byte
         ldx rd_skip
@@ -159,13 +169,18 @@ text_byte
         jmp spectrum_char       ; a character (and return from there)
 .done   rts
 
-; The end of a line: reverse and INVERSE end with it.
+; Does:  Ends a line of Spectrum text: reverse and INVERSE end with it.
+; Wants: Nothing.
+; Gives: rd_inverse = 0; RETURN emitted (see line_ends).
 new_line
         lda #0
         sta rd_inverse
         jmp line_ends           ; (and return from there)
 
-; Read a Tasword Two file: lines of 64 characters.
+; Does:  Reads a Tasword Two file: lines of 64 characters, each given by
+;        tasword_line. Blank lines at the end are dropped.
+; Wants: The source open (in_byte).
+; Gives: The text emitted as PETSCII.
 !zone tasword_reader
 tasword_reader
         lda #0
@@ -192,8 +207,10 @@ tasword_reader
         jmp tasword_line        ; a last line, shorter (and return from there)
 .done   rts                     ; (blank lines at the end are dropped)
 
-; Pass on the line in rd_line (rd_len characters) without its blanks at
-; the end; a blank line only when one that is not blank follows.
+; Does:  Passes on a Tasword line without its blanks at the end; a blank
+;        line only when one that is not blank follows.
+; Wants: rd_line, rd_len (its characters); rd_pending.
+; Gives: The line emitted, with any blank lines before it; rd_pending.
 !zone tasword_line
 tasword_line
         ldy rd_len
@@ -230,8 +247,11 @@ tasword_line
         bne .next_char          ; more
         jmp line_ends           ; the line ends (and return from there)
 
-; Pass on the Spectrum's character A (from $20 up), reversed if
-; rd_inverse is not 0.
+; Does:  Passes on one of the Spectrum's characters: ASCII, the pound sign,
+;        "?" for the copyright sign and the user's graphics, the block
+;        graphics, and keywords with their letters.
+; Wants: A = the character (from $20 up); rd_inverse (not 0: reversed).
+; Gives: It emitted as PETSCII.
 !zone spectrum_char
 spectrum_char
         cmp #SP_GRAPHICS
@@ -266,8 +286,10 @@ spectrum_char
         stx token_ptr+1
         jmp put_token           ; its letters (and return from there)
 
-; Pass on PETSCII character A, reversed if X is not 0 (RVS ON and RVS OFF
-; as needed); rd_last keeps it.
+; Does:  Passes on a PETSCII character, reversed or not (RVS ON and RVS OFF
+;        as needed).
+; Wants: A = the character; X = 0 for normal, else reversed; in_rvs.
+; Gives: It emitted; rd_last = it.
 !zone put
 put     sta rd_last
         txa
@@ -283,8 +305,10 @@ put     sta rd_last
 .emit   lda rd_last
         jmp emit                ; (and return from there)
 
-; Pass on block graphic A (a pattern, 0-15), reversed if rd_inverse is not
-; 0: PETSCII has seven of them, the others are those reversed.
+; Does:  Passes on a block graphic: PETSCII has seven of them, the others
+;        are those reversed.
+; Wants: A = the pattern (0-15); rd_inverse (not 0: reversed).
+; Gives: It emitted (see put).
 !zone put_pattern
 put_pattern
         tax
@@ -297,9 +321,12 @@ put_pattern
         ldx rd_work
         jmp put                 ; (and return from there)
 
-; Pass on keyword A of the table at token_ptr (0 for its first), reversed
-; if rd_inverse is not 0, with the blanks a listing has around it: one
-; before it unless a blank or the start of a line is there, one after it.
+; Does:  Passes on a keyword's letters, with the blanks a listing has
+;        around it: one before it unless a blank or the start of a line is
+;        there, one after it.
+; Wants: A = its number in the table at token_ptr (0 for its first);
+;        rd_inverse (not 0: reversed); rd_last.
+; Gives: It emitted (see put).
 !zone put_token
 put_token
         tax
@@ -359,7 +386,9 @@ put_token
         jmp put                 ; a blank after it (and return from there)
 .done   rts
 
-; The end of a line: reverse ends, RETURN.
+; Does:  Ends a line: reverse ends, RETURN.
+; Wants: Nothing.
+; Gives: RVS OFF if need be, then RETURN, emitted; rd_last = RETURN.
 line_ends
         jsr reverse_ends        ; reverse ends with it
         lda #PET_RETURN
@@ -395,7 +424,9 @@ TASWORD_LINES   = 320           ; at most
 ASCII_POUND     = $5c           ; where ASCII has the backslash: the pound sign
 ASCII_GRAVE     = $60           ; the Spectrum has no grave accent
 
-; The start of a file: no INVERSE, no Tasword lines yet.
+; Does:  The start of a Spectrum file: no INVERSE, no Tasword lines yet.
+; Wants: Nothing.
+; Gives: out_rvs, wr_len, wr_lines = 0.
 spectrum_start
         lda #0
         sta out_rvs
@@ -404,7 +435,10 @@ spectrum_start
         sta wr_lines+1
         rts
 
-; The end of a file: Tasword's last line, if it has no RETURN.
+; Does:  The end of a Spectrum file: Tasword's last line, if it has no
+;        RETURN.
+; Wants: out_option; wr_len.
+; Gives: The line written, if there is one.
 !zone spectrum_end
 spectrum_end
         lda out_option
@@ -414,7 +448,11 @@ spectrum_end
         jmp end_line            ; the last line (and return from there)
 .done   rts
 
-; Write a PETSCII character as the Spectrum's (Tasword's, if asked).
+; Does:  The writer for the Spectrum: writes a PETSCII character as the
+;        Spectrum's (Tasword's, if asked): RETURN is CR, RVS ON and OFF are
+;        INVERSE 1 and 0, a colour is INK; other controls are dropped.
+; Wants: A = the character; out_option (0: text, else Tasword); out_rvs.
+; Gives: Its bytes written (see out_byte); out_rvs.
 !zone spectrum_writer
 spectrum_writer
         ldx out_option
@@ -458,7 +496,9 @@ spectrum_writer
         jmp out_byte            ; the colour (and return from there)
 .done   rts
 
-; INVERSE 0, if INVERSE 1 was written.
+; Does:  Writes INVERSE 0, if INVERSE 1 was written.
+; Wants: out_rvs.
+; Gives: out_rvs = 0.
 !zone inverse_off
 inverse_off
         lda out_rvs
@@ -471,8 +511,10 @@ inverse_off
         jmp out_byte            ; 0 (and return from there)
 .done   rts
 
-; PETSCII character A as the Spectrum's, in A. Returns with carry set if
-; it is a control code (the Spectrum has a "?" for any other it lacks).
+; Does:  Turns a PETSCII character into the Spectrum's (with a "?" for any
+;        it lacks).
+; Wants: A = the character.
+; Gives: Carry clear and A = the Spectrum's; carry set for a control code.
 !zone spectrum_byte
 spectrum_byte
         jsr norm_pet            ; the usual code
@@ -504,9 +546,11 @@ spectrum_byte
 .none   sec                     ; report: none
         rts
 
-; Write a character to a Tasword Two file: lines of 64 characters, a
-; longer line cut at its last blank (or at 64 if it has none after its
-; first character).
+; Does:  Writes a character to a Tasword Two file: lines of 64 characters,
+;        a longer line cut at its last blank (or at 64 if it has none after
+;        its first character).
+; Wants: A = a PETSCII character; wr_line, wr_len.
+; Gives: The line made longer, or written (see write_line).
 !zone tasword_writer
 tasword_writer
         cmp #PET_RETURN
@@ -553,15 +597,20 @@ tasword_writer
         inc wr_len
 .done   rts
 
-; End the line being made: write it, and start an empty one.
+; Does:  Ends the Tasword line being made: writes it, and starts an empty
+;        one.
+; Wants: wr_line, wr_len.
+; Gives: The line written; wr_len = 0.
 end_line
         jsr write_line          ; write it
         lda #0
         sta wr_len              ; the next is empty
         rts
 
-; Write the line being made (wr_len characters), padded with blanks to
-; 64; stop if it would be the 321st.
+; Does:  Writes the Tasword line being made, padded with blanks to 64.
+;        The 321st line ends the program: Tasword holds 320.
+; Wants: wr_line, wr_len; wr_lines.
+; Gives: 64 bytes written; wr_lines one more.
 !zone write_line
 write_line
         lda wr_lines
@@ -593,8 +642,10 @@ write_line
         jsr print               ; say so
         jmp quit                ; and leave (conv.tmp is deleted)
 
-; The usual code of a PETSCII character: $60-$7f are $c0-$df again,
-; $e0-$fe are $a0-$be, and pi ($ff) is $de.
+; Does:  Gives a PETSCII character's usual code: $60-$7f are $c0-$df
+;        again, $e0-$fe are $a0-$be, and pi ($ff) is $de.
+; Wants: A = the character.
+; Gives: A = its usual code.
 !zone norm_pet
 norm_pet
         cmp #PET_GRAPHIC_RANGE

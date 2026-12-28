@@ -74,7 +74,12 @@ STATE_CSI       = 2             ; a CSI sequence,
 STATE_STRING    = 3             ; a string up to ST,
 STATE_SS        = 4             ; the character after SS2 or SS3
 
-; Read IFF FTXT.
+; Does:  The reader for IFF FTXT: the header must be a FORM of type FTXT;
+;        then each chunk in turn, until the file ends: the text of the CHRS
+;        chunks goes through ftxt_char, other chunks are skipped (and the
+;        pad byte after an odd length). Anything else ends the program.
+; Wants: The source open (in_byte).
+; Gives: The text emitted as PETSCII.
 !zone iff_reader
 iff_reader
         lda #STATE_TEXT
@@ -152,7 +157,9 @@ iff_reader
         bcc .next_chunk         ; (the file may end there too)
 .done   rts
 
-; Say that the source is no IFF FTXT file, and leave.
+; Does:  Says that the source is no IFF FTXT file, and leaves.
+; Wants: Nothing.
+; Gives: Does not return (conv.tmp is deleted).
 !zone not_ftxt
 not_ftxt
         ldx #<m_not_ftxt
@@ -160,8 +167,10 @@ not_ftxt
         jsr print               ; "not an iff ftxt file."
         jmp quit                ; and leave (conv.tmp is deleted)
 
-; rd_left = the chunk's length, from rd_head+4 (big-endian); a length of
-; 16 MB or more counts as $ffffff (more than any file holds).
+; Does:  Takes a chunk's length from its head (big-endian); a length of 16
+;        MB or more counts as $ffffff (more than any file holds).
+; Wants: rd_head = the chunk's head (its ID and length).
+; Gives: rd_left (3 bytes).
 !zone chunk_length
 chunk_length
         lda rd_head+ID_LEN
@@ -179,7 +188,9 @@ chunk_length
         sta rd_left+2
         rts
 
-; rd_left minus 1.
+; Does:  Counts a byte of the chunk off.
+; Wants: rd_left.
+; Gives: rd_left minus 1.
 !zone count_down
 count_down
         lda rd_left
@@ -191,8 +202,13 @@ count_down
 .low    dec rd_left
         rts
 
-; One byte of the text (A): a character, a line end, or part of a
-; control sequence (skipped).
+; Does:  Takes one byte of the text: a character, a line end (LF), or part
+;        of a control sequence (ESC, CSI, or a string up to ST), which is
+;        skipped; SS2 and SS3 give "?" for the character after them; other
+;        controls and CR are dropped; Latin-1's pound sign and no-break
+;        space are kept, its other characters are "?".
+; Wants: A = the byte; rd_state.
+; Gives: What it stands for emitted; rd_state.
 !zone ftxt_char
 ftxt_char
         ldx rd_state
@@ -294,9 +310,11 @@ module_end = rd_byte+1
 FORM_EXTRA      = 12            ; the FORM's length: "FTXT", the CHRS chunk's
                                 ; ID and length, the text, the pad byte
 
-; The start of the file: in the first pass nothing; in the second, the
-; header, with the text's length measured in the first: "FORM", its
-; length, "FTXT", "CHRS", the text's length.
+; Does:  The start of an FTXT file: in the first pass nothing; in the
+;        second, the header, with the text's length measured in the first:
+;        "FORM", its length, "FTXT", "CHRS", the text's length.
+; Wants: counting; wr_count (the text's length, from the first pass).
+; Gives: The header written; wr_count = 0 again.
 !zone iff_start
 iff_start
         lda counting
@@ -334,7 +352,9 @@ iff_start
         sta wr_count+2
         rts
 
-; Write the 4-byte ID at form_id + X.
+; Does:  Writes a 4-byte ID ("FORM", "FTXT", "CHRS").
+; Wants: X = its place after form_id.
+; Gives: It written.
 !zone out_id
 out_id  lda #ID_LEN
         sta wr_left
@@ -349,7 +369,9 @@ out_id  lda #ID_LEN
         bne .next_byte          ; more
         rts
 
-; Write wr_length as a big-endian 32-bit number (its high byte 0).
+; Does:  Writes a length as a big-endian 32-bit number (its high byte 0).
+; Wants: wr_length (3 bytes).
+; Gives: It written.
 out_length
         lda #0
         jsr out_byte            ; the highest byte
@@ -360,8 +382,10 @@ out_length
         lda wr_length
         jmp out_byte            ; the lowest (and return from there)
 
-; Write a PETSCII character as Latin-1 text, counting it: RETURN is LF,
-; the pound sign Latin-1's.
+; Does:  The writer for IFF FTXT: writes a PETSCII character as Latin-1
+;        text, counting it: RETURN is LF, the pound sign Latin-1's.
+; Wants: A = the character.
+; Gives: Its byte written (see out_byte); wr_count one more.
 !zone iff_writer
 iff_writer
         cmp #PET_RETURN
@@ -384,7 +408,9 @@ iff_writer
         jmp out_byte            ; (and return from there)
 .done   rts
 
-; The end of the file: a pad byte if the text's length is odd.
+; Does:  The end of an FTXT file: a pad byte if the text's length is odd.
+; Wants: wr_count.
+; Gives: The pad byte written, if need be.
 !zone iff_end
 iff_end lda wr_count
         and #1

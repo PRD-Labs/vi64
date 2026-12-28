@@ -37,8 +37,10 @@ E_RECORD        = 80            ; a card's characters
         !word emit, program_vars_end ; made for this CONV
         jmp ebcdic_reader       ; read all of the source
 
-; Read EBCDIC: lines (NL, LF, CR or CR LF end them) or 80-byte cards,
-; each a line without the blanks at its end.
+; Does:  The reader for EBCDIC: lines (NL, LF, CR or CR LF end them), or
+;        80-byte cards (see ebcdic_cards).
+; Wants: The source open (in_byte); in_option (0: lines, else cards).
+; Gives: The text emitted as PETSCII, to the end of the file.
 !zone ebcdic_reader
 ebcdic_reader
         lda in_option
@@ -53,6 +55,10 @@ ebcdic_reader
         jmp .next_byte          ; on to the next
 .done   rts
 
+; Does:  Reads EBCDIC cards: each 80 bytes is a line without the blanks at
+;        its end.
+; Wants: The source open (in_byte).
+; Gives: The text emitted as PETSCII, to the end of the file.
 !zone ebcdic_cards
 ebcdic_cards
         lda #0                  ; no card begun, no blanks held back
@@ -114,8 +120,12 @@ module_end = record_pos+1
         jmp ebcdic_start        ; the start of the file (each pass)
         jmp ebcdic_end          ; its end
 
-; Write EBCDIC: lines ending with NL, or 80-byte cards (a line is padded
-; with blanks; a longer one goes on in the next card).
+; Does:  The writer for EBCDIC: lines ending with NL, or 80-byte cards (a
+;        line is padded with blanks; a longer one goes on in the next
+;        card).
+; Wants: A = a PETSCII character; out_option (0: lines, else cards);
+;        out_column.
+; Gives: Its bytes written (see out_byte).
 !zone ebcdic_writer
 ebcdic_writer
         ldx out_option
@@ -149,13 +159,17 @@ ebcdic_writer
         jmp out_byte            ; the character (and return from there)
 .done   rts
 
-; The start of an EBCDIC file: a card begins.
+; Does:  The start of an EBCDIC file: a card begins.
+; Wants: Nothing.
+; Gives: out_column = 0.
 ebcdic_start
         lda #0
         sta out_column
         rts
 
-; Fill the card with blanks.
+; Does:  Fills the card being written with blanks.
+; Wants: out_column.
+; Gives: The blanks written; out_column = 0 for the next card.
 !zone pad_card
 pad_card
         ; one blank after another up to the card's end
@@ -171,7 +185,9 @@ pad_card
         sta out_column
         rts
 
-; The end of an EBCDIC file: the last card is padded.
+; Does:  The end of an EBCDIC file: the last card is padded.
+; Wants: out_option, out_column.
+; Gives: The card complete.
 !zone ebcdic_end
 ebcdic_end
         lda out_option

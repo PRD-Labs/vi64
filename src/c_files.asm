@@ -31,9 +31,13 @@
 ;                                (long names: 10 characters, "~", two
 ;                                hex digits of a hash, ".vr")
 ;======================================================================
-; Split the file spec at cmdline,X (up to the line's end) into
-; typed_prefix and typed_name. Returns with carry set, and a message, if
-; it is not a usable name.
+; Does:  Splits a file spec (up to the line's end) into a prefix (before
+;        its last ":", such as "3" or "//dir/") and a name. A name may not
+;        hold , * ? or =, which mean something to the drive.
+; Wants: X = where the spec starts in cmdline (0-terminated).
+; Gives: Carry clear and typed_prefix/typed_prefix_len,
+;        typed_name/typed_name_len; carry set, and the message "bad file
+;        name", if it is not a usable name.
 !zone parse_file_spec
 parse_file_spec
 .start     = scratch3           ; where the spec starts (then where the name starts)
@@ -112,7 +116,9 @@ parse_file_spec
         sec                     ; report: not a name
         rts
 
-; Make the spec just parsed the current file's.
+; Does:  Makes the spec just parsed the current file's.
+; Wants: typed_prefix, typed_name and their lengths.
+; Gives: file_prefix, file_name and their lengths.
 !zone use_typed_spec
 use_typed_spec
         ldx #0
@@ -137,7 +143,10 @@ use_typed_spec
         sta file_name_len
         rts
 
-; Keep a copy of the current file spec (to go back to it when :e fails).
+; Does:  Keeps a copy of the current file spec (to go back to it when :e
+;        fails).
+; Wants: file_prefix, file_name and their lengths.
+; Gives: saved_prefix, saved_name and their lengths.
 !zone save_file_spec
 save_file_spec
         ldx #PREFIX_MAX-1
@@ -160,7 +169,9 @@ save_file_spec
         sta saved_name_len
         rts
 
-; Go back to the file spec kept by save_file_spec.
+; Does:  Goes back to the file spec kept by save_file_spec.
+; Wants: saved_prefix, saved_name and their lengths.
+; Gives: file_prefix, file_name and their lengths.
 !zone restore_file_spec
 restore_file_spec
         ldx #PREFIX_MAX-1
@@ -183,9 +194,12 @@ restore_file_spec
         sta file_name_len
         rts
 
-; Make the cache's name from file_name: the name and ".vr"; for names of
-; 14 characters or more, the first 10, "~", two hex digits of a hash of
-; the whole name, and ".vr" (16 characters at most, as the drive allows).
+; Does:  Makes the cache's name from the file's name: the name and ".vr";
+;        for names of 14 characters or more, the first 10, "~", two hex
+;        digits of a hash of the whole name, and ".vr" (16 characters at
+;        most, as the drive allows).
+; Wants: file_name, file_name_len.
+; Gives: cache_name, cache_name_len.
 !zone make_cache_name
 make_cache_name
 .hash = scratch3
@@ -254,7 +268,9 @@ make_cache_name
 s_cache_suffix
         !pet ".vr", 0
 
-; Turn A (0 to 15) into a hex digit character: 0 to 9, then A to F.
+; Does:  Turns a number into a hex digit character.
+; Wants: A = 0 to 15.
+; Gives: A = "0" to "9", then "a" to "f" (PETSCII).
 !zone hex_digit
 hex_digit
         cmp #DIGITS_IN_BASE
@@ -268,18 +284,27 @@ hex_digit
 ;----------------------------------------------------------------------
 ; Building the name for OPEN (or a command) in name_buf, piece by piece.
 !zone name_buf_zone
-; Start a new name.
+
+; Does:  Starts a new name for OPEN (or a command) in name_buf.
+; Wants: Nothing.
+; Gives: name_len = 0.
 name_clear
         lda #0
         sta name_len
         rts
-; Add the character in A.
+
+; Does:  Adds a character to the name in name_buf.
+; Wants: A = the character.
+; Gives: name_len one more. X is changed; A and Y are kept.
 name_add
         ldx name_len
         sta name_buf,x
         inc name_len
         rts
-; Add the 0-terminated text at X/Y.
+
+; Does:  Adds a 0-terminated text to the name in name_buf.
+; Wants: X/Y = the text's address (low/high).
+; Gives: The text added; text_ptr changed.
 name_add_string
         stx text_ptr
         sty text_ptr+1
@@ -294,7 +319,11 @@ name_add_string
 .done   rts
 
 !zone name_add_prefix
-; Add "prefix:" if there is a prefix (nothing if there is none).
+
+; Does:  Adds "prefix:" to the name in name_buf, if the file has a prefix
+;        (nothing if it has none).
+; Wants: file_prefix, file_prefix_len.
+; Gives: The prefix and its ":" added.
 name_add_prefix
         ldy #0
         ; copy the prefix character by character
@@ -310,8 +339,12 @@ name_add_prefix
         lda #PET_COLON
         jmp name_add            ; the ':' (returning from there)
 .done   rts
-; Add "prefix:", or ":" alone when there is no prefix (after "@", "$" or
-; "S" the drive wants a ':' before the name).
+
+; Does:  Adds "prefix:" to the name in name_buf, or ":" alone when there
+;        is no prefix (after "@", "$" or "S" the drive wants a ":" before
+;        the name).
+; Wants: file_prefix, file_prefix_len.
+; Gives: The prefix (if any) and ":" added.
 name_add_prefix_colon
         ldy #0
         ; copy the prefix character by character
@@ -325,7 +358,10 @@ name_add_prefix_colon
 .add_colon
         lda #PET_COLON
         jmp name_add            ; the ':' (returning from there)
-; Add the file's name.
+
+; Does:  Adds the file's name to the name in name_buf.
+; Wants: file_name, file_name_len.
+; Gives: The name added.
 name_add_file_name
         ldy #0
         ; copy it character by character
@@ -338,7 +374,10 @@ name_add_file_name
         bne .name_char          ; on to the next
 .name_done
         rts
-; Add the cache's name.
+
+; Does:  Adds the cache's name to the name in name_buf.
+; Wants: cache_name, cache_name_len.
+; Gives: The name added.
 name_add_cache_name
         ldy #0
         ; copy it character by character
@@ -352,7 +391,9 @@ name_add_cache_name
 .cache_done
         rts
 
-; Send what is in name_buf to the drive as a command.
+; Does:  Sends what is in name_buf to the drive as a command.
+; Wants: name_buf/name_len; the command channel open.
+; Gives: Carry set if it could not be sent (see send_command).
 name_send_command
         ldx #0
         ; copy it into dos_command, byte by byte
@@ -367,8 +408,11 @@ name_send_command
 ;======================================================================
 ; channels; files_open notes which ones are open (OPEN_ bits)
 ;======================================================================
-; Open the command channel of the drive, if it is not open yet.
-; Returns with carry set, and a message, if there is no drive.
+; Does:  Opens the drive's command channel, if it is not open yet, and
+;        checks that a drive answers.
+; Wants: device; files_open.
+; Gives: Carry clear if it is open (files_open has OPEN_CMD); carry set,
+;        and the message "device not present", if there is no drive.
 !zone open_command_channel
 open_command_channel
         lda files_open
@@ -398,10 +442,13 @@ open_command_channel
         sec                     ; report: no drive
         rts
 
-; Open the REL cache file, making it if it does not exist (with records
-; of RECORD_LEN bytes). Returns with carry set, and a message, on an
-; error (drive_error says which; an existing REL file with records of
-; another length gives DOS_RECORD_NOT_PRESENT).
+; Does:  Opens the REL cache file, making it if it does not exist (with
+;        records of RECORD_LEN bytes).
+; Wants: file_prefix, cache_name and their lengths.
+; Gives: Carry clear if open (files_open has OPEN_REL); carry set, and a
+;        message, on an error: drive_error says which (an existing REL
+;        file with records of another length gives
+;        DOS_RECORD_NOT_PRESENT).
 !zone open_rel
 open_rel
         jsr name_clear          ; build prefix + cache name + ",l," + record length
@@ -436,7 +483,9 @@ open_rel
         sta drive_error
         jmp .failed             ; close it again, and report it
 
-; Close the REL cache file, if it is open.
+; Does:  Closes the REL cache file, if it is open.
+; Wants: files_open.
+; Gives: OPEN_REL cleared in files_open.
 close_rel
         lda files_open
         and #OPEN_REL
@@ -449,7 +498,9 @@ close_rel
 .rel_closed
         rts
 
-; Close the SEQ file, if it is open.
+; Does:  Closes the SEQ file, if it is open.
+; Wants: files_open.
+; Gives: OPEN_SEQ cleared in files_open.
 close_seq
         lda files_open
         and #OPEN_SEQ
@@ -462,7 +513,9 @@ close_seq
 .seq_closed
         rts
 
-; Close every file, the command channel last.
+; Does:  Closes every file, the command channel last.
+; Wants: files_open.
+; Gives: files_open = 0 (once the command channel was open).
 close_all
         jsr KERNAL_CLRCHN       ; ROM: back to keyboard and screen
         jsr close_seq           ; the SEQ file
@@ -480,8 +533,13 @@ close_all
 ;======================================================================
 ; Opening a file: load its cache, or build the cache from the SEQ file.
 ;======================================================================
-; Open the current file (file_prefix, file_name). Returns with carry set,
-; and a message, if it cannot be opened.
+; Does:  Opens the current file for editing: opens (or makes) its cache;
+;        takes the editor state from the cache if it is this file's and
+;        makes sense, else builds the cache from the SEQ file. A REL file
+;        that is not a vi64 cache, or is another file's, is left alone.
+; Wants: file_prefix, file_name and their lengths; device.
+; Gives: Carry clear and the file ready (see session_ready); carry set,
+;        and a message, if it cannot be opened.
 !zone open_session
 open_session
         lda reu_on
@@ -570,8 +628,14 @@ open_session
         sec                     ; report: not opened
         rts
 
-; Get the editor ready for the file just loaded or built. Returns with
-; carry clear.
+; Does:  Gets the editor ready for the file just loaded or built: an empty
+;        line buffer, nothing to undo, normal mode, the cursor inside the
+;        file, '"name" 123 lines' (and " [unclean cache]" if vi64 did not
+;        close it properly last time), the whole screen to draw, the free
+;        blocks read.
+; Wants: The cache open and its state loaded: total_lines, cursor_line,
+;        cursor_col, top_line, disk_clean.
+; Gives: have_file = 1; carry clear.
 session_ready
         jsr cache_init          ; no records in the memory cache yet
         lda #0                  ; nothing in LINE_BUF, nothing to undo,
@@ -600,7 +664,9 @@ session_ready
         clc                     ; report: opened
         rts
 
-; Add the cache's name to the message.
+; Does:  Adds the cache's name to the status message.
+; Wants: cache_name, cache_name_len.
+; Gives: The name added to message_buf/message_len.
 !zone message_add_cache_name
 message_add_cache_name
         ldy #0
@@ -614,8 +680,10 @@ message_add_cache_name
         bne .next_char          ; on to the next
 .done   rts
 
-; Show '"name" 123 lines', with " [modified]" if the text has changes
-; not yet written to the SEQ file.
+; Does:  Makes '"name" 123 lines' the status message, with " [modified]"
+;        if the text has changes not yet written to the SEQ file.
+; Wants: file_name, total_lines, modified.
+; Gives: The message.
 !zone show_file_info
 show_file_info
         lda #0
@@ -638,8 +706,10 @@ show_file_info
         jsr message_add         ; " [modified]"
 .done   rts
 
-; Keep the cursor's line and the top line inside the file (the cache
-; may have kept them from a longer version of the file).
+; Does:  Keeps the cursor's line and the top line inside the file (the
+;        cache may have kept them from a longer version of the file).
+; Wants: cursor_line, top_line, total_lines.
+; Gives: cursor_line (and cursor_col) and top_line inside the file.
 !zone fix_cursor_line
 fix_cursor_line
         lda cursor_line         ; is the cursor past the last line?
@@ -664,9 +734,15 @@ fix_cursor_line
 .top_ok rts
 
 ;----------------------------------------------------------------------
-; Take the editor state from the header record in raw_record, then read
-; the line index and the free record stack from the cache. Returns with
-; carry set if the header does not make sense.
+; Does:  Takes the editor state from the cache's header record, then
+;        reads the line index (with its counts) and the free record stack
+;        from the cache's chains.
+; Wants: raw_record = the header record, checked to be this file's.
+; Gives: Carry clear and total_lines, free_count, high_water, disk_clean,
+;        modified, cursor_line, cursor_col, top_line, left_col, the index
+;        and its chain list, the free stack and its chain list,
+;        header_rec; carry set if the header or a chain does not make
+;        sense.
 !zone load_state
 load_state
         lda raw_record+HEADER_LINE_COUNT ; the number of lines:
@@ -803,15 +879,17 @@ load_state
 .bad    sec                     ; report: the header is wrong
         rts
 
-; Read a chain of records of entries saved by sync, from its first
-; record rec_no on: each record's entries (as many as its flags say) go
-; to memory at move_dst, one record's after another's, and the chain's
-; records go into the list at chain_list; for the index (chain_counts
-; set) each record's count goes into INDEX_COUNTS too. page_no = the
-; records in the chain, which may have no more than chain_len. Returns
-; with carry set if the chain is broken: holding more or fewer than
-; byte_count bytes of entries, too long, or with a record that does not
-; hold entries.
+; Does:  Reads a chain of records of entries saved by sync: each record's
+;        entries (as many as its flags say) go to memory one record's
+;        after another's, and the chain's records go into the chain list;
+;        for the index each record's count goes into INDEX_COUNTS too.
+; Wants: rec_no = its first record; move_dst = where the entries go;
+;        byte_count = the bytes of entries it must hold; chain_list = its
+;        list; chain_len = the most records it may have; chain_counts (1:
+;        the index) and count_ptr.
+; Gives: Carry clear and page_no = its records; carry set if the chain is
+;        broken: holding more or fewer bytes than byte_count, too long, or
+;        with a record that does not hold entries.
 !zone read_chain
 read_chain
 .take = scratch3                ; how many bytes this record gives
@@ -907,8 +985,12 @@ read_chain
         rts
 
 ;----------------------------------------------------------------------
-; Build the cache again from the SEQ file. Returns with carry set, and
-; a message, if that fails.
+; Does:  Builds the cache again from the SEQ file (see build_cache_inner).
+;        With an REU the new cache's records go straight to the disk, and
+;        the drive is asked every 32 lines, not after each record.
+; Wants: file_prefix, file_name, cache_name and their lengths.
+; Gives: Carry clear and the cache built (disk_high_water =
+;        high_water); carry set, and a message, if that fails.
 !zone build_cache
 build_cache
         lda #1                  ; with an REU, the new cache's records go
@@ -925,6 +1007,15 @@ build_cache
         sta disk_high_water+1
         plp
         rts
+
+; Does:  The work of build_cache: deletes the cache and makes it again,
+;        reads the SEQ file's lines into it (a file that does not exist
+;        yet, or an empty one, gets one empty line), packs the index and
+;        saves it with the header.
+; Wants: As build_cache (it sets write_bypass and quick_writes).
+; Gives: Carry clear and a new cache with total_lines lines, the cursor at
+;        the start, nothing modified; carry set, and a message, if it
+;        failed (the cache is closed then).
 build_cache_inner
         lda reu_on
         beq .no_reu             ; no REU to clear
@@ -1029,10 +1120,14 @@ build_cache_inner
         jsr message_set         ; "i/o error"
         jmp .fail               ; close the cache and report the failure
 
-; Read the SEQ file, line by line, into new records of the cache. A line
-; ends at a RETURN; a line longer than LINE_MAX goes on in the next line
-; (its record is marked as having no RETURN after it). Returns with carry
-; set, and a message, if the file is too large or the disk fails.
+; Does:  Reads the open SEQ file, line by line, into new records of the
+;        cache. A line ends at a RETURN; a line longer than LINE_MAX goes
+;        on in the next line (its record is marked as having no RETURN
+;        after it). Every 32 lines the drive is asked whether the disk is
+;        full, and "reading 1234" shows how far it got.
+; Wants: The SEQ file open (LF_SEQ); an empty cache (total_lines = 0).
+; Gives: Carry clear and total_lines, the index entries; carry set, and a
+;        message, if the file is too large or the disk fails.
 !zone import_seq
 import_seq
 .byte   = scratch3              ; the byte just read
@@ -1171,7 +1266,9 @@ import_seq
 .fail   sec                     ; report: failed
         rts
 
-; Show "reading 1234": the lines read so far.
+; Does:  Shows "reading 1234": the lines read so far.
+; Wants: total_lines.
+; Gives: The message on the status line.
 !zone show_progress
 show_progress
         ldx #<m_reading
@@ -1188,13 +1285,15 @@ show_progress
 ; Saving: bring the cache on disk up to date (sync), and write the SEQ
 ; file (:w).
 ;======================================================================
-; Bring the cache on disk up to date with memory: the line being edited,
-; the lines waiting in the cache, the index records that changed, the
-; changed part of the free record stack, and the header (marked clean).
-; Returns with carry set, and a message, on a drive error. With
-; sync_may_stop set (in the background) it stops when a key is waiting,
-; with the carry clear and need_sync still set; the next sync goes on
-; from there.
+; Does:  Brings the cache on disk up to date with memory: the line being
+;        edited, the lines waiting in the cache, the index records that
+;        changed, the changed part of the free record stack, and the
+;        header (marked clean; with an REU it follows once the REU's
+;        writes reach the disk).
+; Wants: An open cache; sync_may_stop (set: stop when a key is waiting,
+;        as in the background; the next sync goes on from there).
+; Gives: Carry clear and need_sync = 0 (or still set if it stopped for a
+;        key); carry set, io_error = 1 and a message on a drive error.
 !zone sync
 sync    jsr line_buf_commit     ; the line being edited goes to its records first
         jsr write_dirty_slots   ; then the lines waiting in the cache
@@ -1379,14 +1478,18 @@ sync    jsr line_buf_commit     ; the line being edited goes to its records firs
 .not_at_end
         rts
 
-; Give the index's chain a record for each list entry that has none yet
-; (index_holes), and the free stack's chain as many records as it
-; needs: one for every RECORD_ENTRIES entries. The free stack's records
-; it no longer needs are given back to the free stack; as that can make
-; it need one more, its chain keeps a record that it would need again
-; then. When the free stack's chain changes, all of it is written again
-; (a link changed). Returns with carry set, and a message, if the REL
-; file is full.
+; Does:  Gives the index's chain a record for each list entry that has
+;        none yet (index_holes), and the free stack's chain as many records
+;        as it needs: one for every RECORD_ENTRIES entries. The free
+;        stack's records it no longer needs are given back to the free
+;        stack; as that can make it need one more, its chain keeps a record
+;        it would need again then. When the free stack's chain changes, all
+;        of it is to be written again (a link changed).
+; Wants: index_holes, the index's chain list, free_count, the free
+;        stack's chain list.
+; Gives: Carry clear and the chains sized (free_dirty = 0 if the free
+;        stack's chain changed); carry set, and a message, if the REL file
+;        is full.
 !zone size_chains
 size_chains
         lda index_holes
@@ -1480,13 +1583,15 @@ size_chains
         sta free_dirty+1
         rts
 
-; Write record page_no of the chain at chain_list: PIECE_TABLE and its
-; count (page_entries), the links to the records before and after it in
-; the chain, and the page_entries entries at entries_ptr, up to the
-; last byte that is not 0 (the drive fills the rest of a record with
-; 0s). Returns with carry set, and a message, if the record makes the
-; file on disk longer and the drive could not write it (the disk is
-; full).
+; Does:  Writes one record of a chain of entries: PIECE_TABLE and its
+;        count, the links to the records before and after it in the chain,
+;        and the entries, up to the last byte that is not 0 (the drive
+;        fills the rest of a record with 0s).
+; Wants: chain_list = the chain's list; page_no = the record's place;
+;        entries_ptr = its entries; page_entries = how many.
+; Gives: rec_no = the record; carry set, and a message, if the record
+;        makes the file on disk longer and the drive could not write it
+;        (the disk is full).
 !zone write_page
 write_page
         lda page_entries        ; a record of entries, and how many
@@ -1549,8 +1654,9 @@ write_page
         jsr rec_write           ; write them (to the REU, or the drive)
         jmp check_new_record    ; did the drive manage? (returning from there)
 
-; Move on to the chain's next record: entries_ptr past this one's
-; page_entries entries, page_no by one.
+; Does:  Moves on to a chain's next record: past this one's entries.
+; Wants: entries_ptr, page_entries, page_no.
+; Gives: entries_ptr past the entries; page_no one more.
 !zone next_page
 next_page
         lda page_entries        ; their bytes
@@ -1566,8 +1672,14 @@ next_page
         inc page_no+1
 .done   rts
 
-; Write the header record: the editor state, marked clean or not as
-; disk_clean says. rec_no is kept.
+; Does:  Writes the cache's header record: "vi64", the cache's version,
+;        the chains' first records, the text's size, the editor state
+;        (cursor, screen) and the file's name, marked clean or not as
+;        disk_clean says.
+; Wants: The chain lists; total_lines, high_water, free_count, disk_clean,
+;        modified, cursor_line, cursor_col, top_line, left_col, file_name.
+; Gives: header_rec filled in and written straight to the disk; rec_no
+;        kept.
 !zone write_header
 write_header
         ldx #MAGIC_LEN-1
@@ -1628,17 +1740,22 @@ write_header
         bpl .copy_name          ; the next byte
         jmp write_header_rec    ; write it (returning from there)
 
-; Mark the cache on disk as not clean: the header last written (or
-; read) is written again, with HEADER_CLEAN 0 and HEADER_MODIFIED from
-; modified. Its other fields stay as the last sync left them, matching
-; the chains of the index and the free stack on the disk. rec_no is kept.
+; Does:  Marks the cache on disk as not clean: the header last written (or
+;        read) is written again, with HEADER_CLEAN 0 and HEADER_MODIFIED
+;        from modified. Its other fields stay as the last sync left them,
+;        matching the chains of the index and the free stack on the disk.
+;        It goes on into write_header_rec.
+; Wants: header_rec (from load_state or write_header); modified.
+; Gives: The header written; rec_no kept.
 write_header_unclean
         lda #0
         sta header_rec+HEADER_CLEAN
         lda modified
         sta header_rec+HEADER_MODIFIED
-; Write header_rec to the header record, straight to the disk. rec_no is
-; kept.
+
+; Does:  Writes header_rec to the header record, straight to the disk.
+; Wants: header_rec.
+; Gives: The record written; rec_no kept; io_ptr and write_len changed.
 write_header_rec
         lda rec_no              ; keep rec_no
         pha
@@ -1662,9 +1779,12 @@ write_header_rec
         rts
 
 ;----------------------------------------------------------------------
-; Write the text to a SEQ file; name_buf holds its name for OPEN
-; ("@prefix:name,s,w"). Returns with carry set, and a message, on a
-; failure.
+; Does:  Writes the text to a SEQ file, line by line, each with its RETURN
+;        unless it has none; counts the bytes written.
+; Wants: name_buf/name_len = its name for OPEN ("@prefix:name,s,w");
+;        total_lines and the lines.
+; Gives: Carry clear and written_bytes (3 bytes); carry set, and a
+;        message, on a failure. The SEQ file is closed either way.
 !zone write_seq
 write_seq
 .line_len   = scratch5          ; the length of the line being written
@@ -1777,8 +1897,11 @@ write_seq
         sec                     ; report: failed
         rts
 
-; :w for the current file: write it (replacing it), then bring the
-; cache up to date. Returns with carry set, and a message, on a failure.
+; Does:  :w for the current file: writes it (replacing it), then brings
+;        the cache up to date and shows '"name" 12l, 345 written'.
+; Wants: file_prefix, file_name and their lengths; an open cache.
+; Gives: Carry clear and modified = 0; carry set, and a message, on a
+;        failure.
 !zone write_current
 write_current
         jsr name_clear          ; its name for OPEN:
@@ -1801,8 +1924,10 @@ write_current
         clc                     ; report: written
 .done   rts
 
-; Show '"name" 12l, 345 written' (lines and bytes; "+" for the bytes when
-; there are 65536 or more).
+; Does:  Makes '"name" 12l, 345 written' the status message (lines and
+;        bytes; "+" for the bytes when there are 65536 or more).
+; Wants: file_name, total_lines, written_bytes.
+; Gives: The message.
 show_written
         lda #0
         sta message_len         ; a new message
@@ -1839,11 +1964,14 @@ show_written
 ;======================================================================
 ; The free blocks on the disk, for the header.
 ;======================================================================
-; Read how many blocks are free on the disk. We open the directory of
-; "$prefix:" plus a name no file has (on secondary address 0, as LOAD
-; would): the drive sends its header line, no file lines, and then the
-; "blocks free" line, whose line number is the count. free_state says
-; how it went (FREE_VALID or FREE_FAILED).
+; Does:  Reads how many blocks are free on the disk. It opens the
+;        directory of "$prefix:" plus a name no file has (on secondary
+;        address 0, as LOAD would): the drive sends its header line, no
+;        file lines, and then the "blocks free" line, whose line number is
+;        the count.
+; Wants: device, file_prefix.
+; Gives: free_blocks; free_state = FREE_VALID, or FREE_FAILED;
+;        free_read_time = the jiffy clock when it was read.
 !zone read_free_blocks
 read_free_blocks
         sei                     ; note the time of this reading (with the
@@ -1914,9 +2042,11 @@ read_free_blocks
         dec free_state          ; yes: FREE_FAILED becomes FREE_VALID
 .done   rts
 
-; Called while the editor waits for a key: read the free blocks again
-; when FREE_BLOCKS_JIFFIES (5 minutes) have gone by since the last
-; reading.
+; Does:  Called while the editor waits for a key: reads the free blocks
+;        again (and redraws the header) when FREE_BLOCKS_JIFFIES (5
+;        minutes) have gone by since the last reading.
+; Wants: have_file, free_read_time.
+; Gives: As read_free_blocks, when it was due.
 !zone free_blocks_idle
 free_blocks_idle
         lda have_file

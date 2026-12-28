@@ -44,8 +44,11 @@ A_CONTROLS      = 7             ; in the table atascii_controls
         !word emit, program_vars_end ; made for this CONV
         jmp atascii_reader      ; read all of the source
 
-; Read ATASCII: EOL ends a line, $7f is a TAB, bit 7 is inverse video
-; (given as RVS ON ... RVS OFF), graphics are "?", controls are dropped.
+; Does:  The reader for ATASCII: EOL ends a line, $7f is a TAB, bit 7 is
+;        inverse video (given as RVS ON ... RVS OFF), graphics are "?",
+;        controls are dropped.
+; Wants: The source open (in_byte).
+; Gives: The text emitted as PETSCII, to the end of the file.
 !zone atascii_reader
 atascii_reader
 .char   = rd_work               ; the character in ASCII
@@ -115,14 +118,18 @@ module_end = rd_work+1
         jmp atascii_start       ; the start of the file (each pass)
         jmp do_nothing          ; its end
 
-; The start of an ATASCII file: normal video.
+; Does:  The start of an ATASCII file: normal video.
+; Wants: Nothing.
+; Gives: out_rvs = 0.
 atascii_start
         lda #0
         sta out_rvs
         rts
 
-; Write ATASCII: EOL for RETURN, bit 7 for reversed characters, "?" for
-; what ATASCII lacks.
+; Does:  The writer for ATASCII: EOL for RETURN, bit 7 for reversed
+;        characters (RVS ON and OFF), "?" for what ATASCII lacks.
+; Wants: A = a PETSCII character; out_rvs.
+; Gives: Its byte written (see out_byte); out_rvs.
 !zone atascii_writer
 atascii_writer
         cmp #PET_RETURN

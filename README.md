@@ -1,21 +1,53 @@
-# vi64 v1 — a vi-style editor for SEQ files on the C64
+# vi64 v1 — a vi-style editor and text tools for the C64
 
-vi64 is a 40-column, vi-like screen editor for Commodore 64 SEQ files. It
-edits through a REL file, so the file can be far larger than C64 memory.
-The REL file also stores the whole edit state. When you quit and later
-reopen the file, your unsaved changes, the cursor and the scroll position
-come back. The SEQ file is only written when you give `:w`.
+vi64 is a set of programs for text files (SEQ files) on a Commodore 64:
+the editor, and tools that cut big files into parts, join them again and
+convert text between the C64 and other computers. All of them are on one
+disk, `release/vi64.d64`, and each is loaded and run on its own.
+
+| Program | What it does | More |
+|---|---|---|
+| **VI64** | A 40-column, vi-like screen editor for SEQ files. It edits through a REL file on the disk, so a file can be far larger than the C64's memory. | [Starting](#starting) |
+| **SLICE** | Cuts a big SEQ file into numbered parts (`NOTES01`, `NOTES02` …) of as many lines as you ask for. | [Slice and splice](#slice-and-splice) |
+| **SPLICE** | Joins the numbered parts back into one file, in order. | [Slice and splice](#slice-and-splice) |
+| **CONV** | Converts a text file between PETSCII and other systems' formats: ASCII (PC, Unix, Macintosh, DEC, Acorn, Amiga), Apple II, Atari, CP/M, EBCDIC, Baudot, Sinclair, SpeedScript, geoWrite, IFF FTXT and screen dumps. | [Conv](#conv) |
+| **SPELL** | Checks the spelling of a file against a dictionary you build up yourself, and puts the corrections into the file's vi64 cache. | [Spell and dict](#spell-and-dict) |
+| **DICT** | Shows that dictionary a letter at a time, and adds, changes and removes words. | [Spell and dict](#spell-and-dict) |
+
+```
+LOAD"CONV",8       (or VI64, SLICE, SPLICE, SPELL, DICT; your drive number)
+RUN
+```
+
+SLICE, SPLICE, SPELL, DICT and CONV start with a splash screen, PRD Labs'
+logo, for three seconds (a key ends it sooner); see "The splash screen".
+vi64 starts straight at its own start screen, where the copyright line
+shows the P, R and D of PRD Labs in the logo's colours.
+
+The programs work together. A file too long for vi64 is cut with SLICE,
+edited a part at a time and joined again with SPLICE. A file from another
+computer is converted to PETSCII with CONV, edited in vi64 and converted
+back. All of them take file names the same way (`#9 name`, `3:name`,
+`//dir/:name`) and send disk commands from their prompts, such as
+`@cd//letters`.
+
+**The editor.** vi64 edits through a REL file, which also stores the whole
+edit state. When you quit and later reopen the file, your unsaved changes,
+the cursor and the scroll position come back. The SEQ file is only
+written when you give `:w`.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `COPYING` | The GNU General Public License, version 3. |
-| `release/vi64.d64` | Disk image with `VI64` (PRG), `VI64HELP` (a SEQ quick reference you can open in the editor), and the companion tools `SLICE`, `SPLICE`, `SPELL`, `DICT` and `CONV` with its modules (`CONV.R.ASCII` … `CONV.W.IFF`). |
+| `release/vi64.d64` | Disk image with `VI64` (PRG), `VI64HELP` (a SEQ quick reference you can open in the editor), the companion tools `SLICE`, `SPLICE`, `SPELL`, `DICT` and `CONV` with its modules (`CONV.R.ASCII` … `CONV.W.IFF`), and `SPLASH`, the tools' splash screen. |
 | `release/vi64.prg` | The program on its own (load address $0801). |
 | `release/slice.prg`, `release/splice.prg` | The companion tools on their own; see "Slice and splice". |
 | `release/spell.prg`, `release/dict.prg` | The spelling checker and the dictionary editor on their own; see "Spell and dict". |
 | `release/conv.prg`, `release/conv-modules/` | The format converter on its own, and its 24 modules (copy them next to it); see "Conv". |
+| `release/splash.prg` | The splash screen on its own (copy it next to the tools as `SPLASH`). PRD Labs' logo: not under the GPL, see `TRADEMARKS.md`. |
+| `brand/`, `TRADEMARKS.md` | PRD Labs' logo and the splash screen's picture, which are not under the GPL, and the terms for the PRD Labs name and logo. |
 | `src/` | The source in seven parts, ACME syntax. `./build.sh` joins them into `out/vi64.asm`, one file that `acme` can assemble, and builds `out/vi64.prg` and `out/vi64.d64`. `src/tools/` holds the companion tools (`out/slice.asm`, `out/splice.asm`, `out/spell.asm`, `out/dict.asm`, `out/conv.asm` after the build), and `src/tools/conv/` CONV's modules. |
 | `tools/`, `tests/` | The assembler, the C64/CBM-DOS/REU simulator and the test suites used to check the editor; see `DEV-README.txt`. |
 | `doc/vi64help.txt` | Source of the `VI64HELP` file on the disk. |
@@ -330,6 +362,30 @@ blocks to spare.
   full disk a big `:%s` can run out of room even though the file fits.
 * **An REU** changes the speed, not these figures.
 
+## The splash screen
+
+SLICE, SPLICE, SPELL, DICT and CONV look for the file `SPLASH` on the drive
+they were loaded from as they start. If it is there, they show it for three
+seconds, or until a key is pressed (the key is not passed on), then put the
+screen and its colours back and start as usual. Without the file they start
+at once.
+
+* **What it is:** a picture of 40 × 25 characters with a character set of
+  its own (at most 255 different characters, one colour each besides the
+  background). The release's `SPLASH` is PRD Labs' logo: 231 characters,
+  2,752 bytes, 11 blocks.
+* **Your own:** `tools/mksplash.py picture.png splash.prg` makes one from a
+  320 × 200 PNG in the C64's colours with one colour besides the background
+  in each 8 × 8 cell, and describes the file's layout. Copy it to the disk
+  as `SPLASH`, or delete `SPLASH` to start without one. A file that is not
+  a SPLASH file, or does not fit the screen, is not shown.
+* **Memory:** the file is loaded to $8000, the picture is put together at
+  $C000–$CFFF (bank 3 of the video chip) and in colour memory. Nothing of
+  the tools is there yet when they start, so they keep all their memory.
+* **Trademark:** the logo is not under the GPL (see `TRADEMARKS.md`). The
+  code that shows it is, and shows any `SPLASH` file. The build makes
+  `SPLASH` from `brand/splash.png` only if that file is there.
+
 ## Slice and splice
 
 Two small programs on the disk cut a big SEQ file into parts and join the
@@ -413,7 +469,7 @@ lines per part: 300
 * **Drive channels:** at most the command channel and two SEQ files are
   open on a drive at a time, and a REL file only on its own, so a 1541 is
   fine. With two drives, each has its command channel and one SEQ file.
-* **Speed:** the data goes through a 31.5 KB buffer; time goes to the serial
+* **Speed:** the data goes through a 31.25 KB buffer; time goes to the serial
   bus, about as long as copying the file.
 * **Small disks:** a cache stays on the disk after you quit. When you have
   finished with a part, `:w`, then `:@s:notes01.vr` frees its blocks.
@@ -822,7 +878,7 @@ made letter
   for this conv.`): each one carries two addresses of the CONV it was made
   for.
 * **Speed and memory.** CONV is about 8 KB; the largest module is 1.4 KB.
-  The source and the target go through buffers of 18 KB and 19.5 KB, so
+  The source and the target go through buffers of 17.75 KB and 19.5 KB, so
   time goes to the serial bus. CONV uses the memory from $0801 to $CFFF,
   with the BASIC ROM switched out while it runs.
 
@@ -892,12 +948,12 @@ queues all of it.
 |---|---|
 | $0200–$024F | command line (BASIC's input buffer) |
 | $02A7–$02FE, $033C–$03F9 | small buffers, saved zero page |
-| $0801–$574A | program |
-| $574B–$59EE | variables |
+| $0801–$578A | program |
+| $578B–$59B6 | variables |
 | $5A00–$60FF | REU driver (7 pages); line cache when there is no REU |
 | $6100–$70FF | line cache and write buffer (16 slots; 23 with $5A00–$60FF) |
 | $7100–$72FF | line buffers |
-| $7300–$7444 | small variables, record buffers, search patterns |
+| $7300–$74BD | small variables, record buffers, search patterns, the keys typed in insert mode |
 | $7500–$CDE7 | line index (11,380 lines) |
 | $CDE8–$CFF7 | message, drive-status, header and key buffers |
 | $D000–$D3FF | undo list (RAM under the I/O chips) |
@@ -959,6 +1015,14 @@ stash and fetch DMA, autoload, bank aliasing on small units).
   the same rules worked out in Python (checked over 400 more typos, eight
   random dictionaries, while writing it). Disk commands: `@cd` to the file
   to check, and `@md` making the dictionary's folder.
+* 8 tests for the splash screen: each tool shows it (the simulator notes at
+  every jiffy what the video chip shows) for three seconds, a key ends it,
+  each tool puts the video chip, the colours and the screen back and works
+  as usual afterwards, it comes from the tool's drive, files that are not
+  SPLASH files or do not fit are not shown, without the file the tools
+  start at once and read the drive's "file not found", the picture comes
+  out of `tools/mksplash.py` exactly as drawn, and vi64's copyright line
+  shows P, R and D in colour, lighter where one is the background's.
 * 31 tests for CONV compare what it writes, byte for byte, with the same
   conversions written in Python (`tools/convref.py`, which also makes
   CONV's character tables): every format to every other with each answer
@@ -1023,7 +1087,7 @@ as normal.
 
 ## License
 
-Copyright (C) 2026 The vi64 authors.
+Copyright (C) 2026 PRD Labs.
 
 vi64, SLICE, SPLICE, SPELL, DICT and CONV, and the build and test tools in this repository, are
 free software: you can redistribute them and/or modify them under the terms
@@ -1034,23 +1098,36 @@ will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
 of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See `COPYING` for the
 full text.
 
+### Trademarks
+
+The PRD Labs name and logo are trademarks of PRD Labs, and they are kept
+apart from the GPL code:
+
+* The GPL grants no rights to them: every source file says so under its
+  license notice, as an additional term that section 7(e) of the GPL allows.
+* The logo is not in the programs. It is the splash screen, a data file
+  (`SPLASH` on the disk, `release/splash.prg`), made from the pictures in
+  `brand/`. Those files are not under the GPL; the programs run without them.
+* `TRADEMARKS.md` says what you may do with them, such as pass them on
+  unchanged with the release, and what needs PRD Labs' permission.
+
 ### Contributors keep their copyright
 
 There is no copyright assignment and no contributor agreement. Each
 contributor keeps the copyright on the code and text they contribute, and
 licenses it to everyone under GPL-3.0-or-later, the same terms as the rest of
-vi64. "The vi64 authors" in the notices means all of them together.
+vi64. Add your own copyright line under PRD Labs' in the files you change.
 
-Because nobody holds all of the copyright, a release of vi64 under any other
-license needs the consent of every contributor whose work is in that release
-(or their contributions must first be taken out or rewritten). Later
-versions of the GNU GPL are already allowed by the "or any later version"
-wording and need no new consent.
+A release of vi64 under any other license needs the consent of PRD Labs and
+of every other contributor whose work is in that release (or their
+contributions must first be taken out or rewritten). Later versions of the
+GNU GPL are already allowed by the "or any later version" wording and need
+no new consent.
 
 ### Passing it on
 
 When you pass on `vi64.d64` or the PRG files, pass on `COPYING` and this
 source with them (or say where the source can be had), as the license asks.
-The quick reference on the disk (`VI64HELP`) ends with a two-line license
-note.
-
+The quick reference on the disk (`VI64HELP`) ends with a short license
+note, and vi64's start screen shows the copyright line. If you pass on a
+changed version, see `TRADEMARKS.md` about the splash screen and the name.

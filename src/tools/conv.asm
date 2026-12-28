@@ -1,6 +1,8 @@
 ; vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
-; Copyright (C) 2026  The vi64 authors
+; Copyright (C) 2026  PRD Labs
 ; SPDX-License-Identifier: GPL-3.0-or-later
+; The PRD Labs name and logo are trademarks, not licensed under the GPL
+; (an additional term under its section 7(e)): see TRADEMARKS.md.
 ;
 ; This program is free software: you can redistribute it and/or modify
 ; it under the terms of the GNU General Public License as published by
@@ -77,9 +79,9 @@ basic_line_end
 ;---------------------------------------------------------------- layout
 ; The program and its variables, the two modules, then the buffers up to
 ; $cfff: the RAM under the BASIC ROM is ours while CONV runs.
-READER_AREA     = $2c00         ; the reader module, conv.r.NAME
-WRITER_AREA     = $3300         ; the writer module, conv.w.NAME
-BUFFERS_START   = $3900         ; the end of the writer's area
+READER_AREA     = $2e00         ; the reader module, conv.r.NAME
+WRITER_AREA     = $3500         ; the writer module, conv.w.NAME
+BUFFERS_START   = $3b00         ; the end of the writer's area
 IN_BUF          = BUFFERS_START ; the file being read
 IN_BUF_END      = $8200
 OUT_BUF         = IN_BUF_END    ; the file being written
@@ -145,7 +147,6 @@ MENU_DEPTHS     = 3             ; the systems, a system's list, the Amiga's
 MARK_FORMAT     = $23           ; "#": a format
 MARK_SYSTEM     = $21           ; "!": a system with more than one
 TEXT_COLOUR     = $0286         ; the colour the KERNAL prints in (COLOR)
-COLOUR_RAM      = $d800         ; colour memory
 COLOUR_PAGES    = (COLOUR_RAM-SCREEN)/256 ; from the screen to it
 SCREEN_LINE_LINKS = $d9         ; the KERNAL's screen lines (LDTB1): one a row
 LINE_OF_ITS_OWN = %10000000     ; set: the row is not joined to the one above

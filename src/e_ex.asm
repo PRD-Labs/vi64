@@ -1,6 +1,8 @@
 ; vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
-; Copyright (C) 2026  The vi64 authors
+; Copyright (C) 2026  PRD Labs
 ; SPDX-License-Identifier: GPL-3.0-or-later
+; The PRD Labs name and logo are trademarks, not licensed under the GPL
+; (an additional term under its section 7(e)): see TRADEMARKS.md.
 ;
 ; This program is free software: you can redistribute it and/or modify
 ; it under the terms of the GNU General Public License as published by
@@ -1479,7 +1481,8 @@ start_screen
 .message_at      = SCREEN+22*SCREEN_WIDTH ; row 22: the last message
 .reu_line_at     = SCREEN+12*SCREEN_WIDTH+2 ; row 12: the REU's size
 .banner_column   = 2
-.banner_lines    = 6
+.banner_lines    = 7
+.prd_at = COLOR_RAM+COPYRIGHT_ROW*SCREEN_WIDTH+.banner_column+s_copyright_prd-s_copyright
 .entry           = scratch2     ; the banner_table entry being shown
         jsr cache_init          ; no records in the memory cache
         lda #0
@@ -1504,6 +1507,20 @@ start_screen
         inx
         cpx #.banner_lines*3
         bne .next_banner_line   ; more lines
+        ldx #PRD_LETTERS-1
+        ; colour the copyright's P, R and D as in PRD Labs' logo: red, green
+        ; and blue, or lighter where that is the background's colour
+.prd_letter
+        lda VIC_BACKGROUND
+        eor prd_colors,x
+        and #COLOR_BITS
+        bne .prd_color          ; not the background's: A eor it is the colour
+        lda #COLOR_LIGHTER      ; the background's: the lighter one
+.prd_color
+        eor VIC_BACKGROUND      ; (the background's bits back out)
+        sta .prd_at,x
+        dex
+        bpl .prd_letter         ; the letter before
         lda device              ; the drive's number, after "drive"
         sta number
         lda #0
@@ -1817,8 +1834,14 @@ prompt_file     !pet "file: ", 0
 banner_table    !byte 2, <s_banner, >s_banner, 3, <s_banner_2, >s_banner_2
                 !byte 6, <s_help_1, >s_help_1, 7, <s_help_2, >s_help_2
                 !byte 8, <s_help_3, >s_help_3, 10, <s_drive, >s_drive
+                !byte COPYRIGHT_ROW, <s_copyright, >s_copyright
+COPYRIGHT_ROW   = 4             ; under the banner
 s_banner        !pet "vi64 v1 - vi for the c64", 0
 s_banner_2      !pet "seq files edited through a rel cache", 0
+s_copyright     !pet "(c) 2026 "
+s_copyright_prd !pet "PRD Labs, gpl v3 or later", 0
+PRD_LETTERS     = 3             ; P, R and D, in these colours:
+prd_colors      !byte COLOR_RED, COLOR_GREEN, COLOR_BLUE
 s_help_1        !pet "enter a file name, e.g.  readme", 0
 s_help_2        !pet "or with a path:  3:readme  //dir/:x", 0
 s_help_3        !pet "#9 name  drive 9   @i  disk command", 0
@@ -2045,8 +2068,7 @@ typed_name      = typed_prefix+PREFIX_MAX ; and name
 saved_prefix    = typed_name+FILE_NAME_MAX ; :e: the file before: its prefix,
 saved_name      = saved_prefix+PREFIX_MAX ; and name
 dot_repeat_keys = saved_name+FILE_NAME_MAX ; the keys of the last change (for '.')
-insert_text     = dot_repeat_keys+DOT_KEYS_MAX ; the keys typed in insert mode
-variables_end   = insert_text+INSERT_MAX
+variables_end   = dot_repeat_keys+DOT_KEYS_MAX
 
 ; Small variables and buffers from LOW_VARIABLES up to LINE_INDEX.
 ; They are not cleared at the start: free_state is set before the
@@ -2087,7 +2109,8 @@ pack_count      = pack_changed+1 ; and the lines for the one being seen to
 search_pattern  = pack_count+1  ; the pattern searched for,
 substitute_pattern = search_pattern+SEARCH_MAX+1 ; :s: its pattern,
 replacement     = substitute_pattern+SEARCH_MAX+1 ; and replacement
-low_variables_end = replacement+SEARCH_MAX+1
+insert_text     = replacement+SEARCH_MAX+1 ; INSERT_MAX: the keys typed in insert mode
+low_variables_end = insert_text+INSERT_MAX
 
 ; Buffers in the unused end of the line index's area (the index never
 ; goes past INDEX_END). They are not cleared at the start; none needs it.

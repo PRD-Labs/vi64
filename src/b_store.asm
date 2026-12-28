@@ -1,6 +1,8 @@
 ; vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
-; Copyright (C) 2026  The vi64 authors
+; Copyright (C) 2026  PRD Labs
 ; SPDX-License-Identifier: GPL-3.0-or-later
+; The PRD Labs name and logo are trademarks, not licensed under the GPL
+; (an additional term under its section 7(e)): see TRADEMARKS.md.
 ;
 ; This program is free software: you can redistribute it and/or modify
 ; it under the terms of the GNU General Public License as published by

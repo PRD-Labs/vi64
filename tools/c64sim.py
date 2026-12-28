@@ -1,6 +1,8 @@
 # vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
-# Copyright (C) 2026  The vi64 authors
+# Copyright (C) 2026  PRD Labs
 # SPDX-License-Identifier: GPL-3.0-or-later
+# The PRD Labs name and logo are trademarks, not licensed under the GPL
+# (an additional term under its section 7(e)): see TRADEMARKS.md.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -623,6 +625,15 @@ class C64:
         if self.reu is not None:
             self.mem[0xdf00:0xdf0b] = bytes(self.reu_regs)
         self.mem[0xba] = 8
+        # the video chip and CIA 2 as the KERNAL leaves them: bank 0, the
+        # screen at $0400, light blue on blue (unused bits read as 1)
+        self.mem[0xdd00] = 0x97
+        self.mem[0xd018] = 0x15
+        self.mem[0xd020] = 0xfe
+        self.mem[0xd021] = 0xf6
+        # a list here gets, at every jiffy, the video chip's bank, its
+        # VIC_MEMORY_SETUP, border and background, and colour memory
+        self.vic_samples = None
         self.scr_cursor = 0
         for addr, name in TRAPS.items():
             pass
@@ -812,6 +823,9 @@ class C64:
                 self.next_jiffy += 16667
                 j = (mem[0xa0] << 16 | mem[0xa1] << 8 | mem[0xa2]) + 1
                 mem[0xa0] = (j >> 16) & 0xff; mem[0xa1] = (j >> 8) & 0xff; mem[0xa2] = j & 0xff
+                if self.vic_samples is not None:
+                    self.vic_samples.append((mem[0xdd00] & 3, mem[0xd018], mem[0xd020] & 15,
+                                             mem[0xd021] & 15, bytes(mem[0xd800:0xdbe8])))
 
     # addressing helpers
     def imm(self):

@@ -1,6 +1,8 @@
 ; vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
-; Copyright (C) 2026  The vi64 authors
+; Copyright (C) 2026  PRD Labs
 ; SPDX-License-Identifier: GPL-3.0-or-later
+; The PRD Labs name and logo are trademarks, not licensed under the GPL
+; (an additional term under its section 7(e)): see TRADEMARKS.md.
 ;
 ; This program is free software: you can redistribute it and/or modify
 ; it under the terms of the GNU General Public License as published by
@@ -50,6 +52,9 @@ CHAR_UNDER_CURSOR = $ce         ; screen code the cursor hides (GDBLN)
 CURSOR_IS_SHOWN   = $cf         ; the cursor is drawn right now (BLNON)
 CURSOR_LINE_PTR   = $d1         ; start of the cursor's screen line (PNT)
 CURSOR_COLUMN     = $d3         ; column of the cursor (PNTR)
+KERNAL_MESSAGES   = $9d         ; which messages the KERNAL prints (MSGFLG)
+JIFFY_LOW         = $a2         ; the jiffy clock's low byte, 60 a second (TI)
+KEYS_WAITING      = $c6         ; keys in the keyboard buffer (NDX)
 
 ; bits of IO_STATUS
 IO_TIMEOUT_WRITE  = %00000001
@@ -80,11 +85,17 @@ window_ptr      = $65           ; a place in the dictionary window, or in DICT's
 ;---------------------------------------------------------------- memory
 BASIC_START     = $0801         ; where a BASIC program (and our stub) begins
 BASIC_TOKEN_SYS = $9e           ; the SYS keyword in a BASIC line
-DATA_BUF        = $2200         ; 31.5 KB buffer for the file data (SLICE,
+DATA_BUF        = $2300         ; 31.25 KB buffer for the file data (SLICE,
 DATA_BUF_END    = $a000         ; SPLICE), up to the BASIC ROM
 SCREEN          = $0400         ; the text screen
 SCREEN_ROWS     = 25
 IO_START        = $d000         ; the I/O chips: SPELL and DICT use RAM up to here
+COLOUR_RAM      = $d800         ; colour memory
+VIC_MEMORY_SETUP= $d018         ; where the video chip finds screen and characters
+VIC_BORDER      = $d020         ; the border's colour
+VIC_BACKGROUND  = $d021         ; the background's colour
+CIA2_PORT_A     = $dd00         ; bits 0-1: the video chip's 16K bank, inverted
+VIC_BANK_BITS   = %00000011     ; %11: bank 0 ($0000-$3fff), %00: bank 3
 CPU_PORT        = $01           ; which ROMs are in the memory map:
 MEMORY_NORMAL   = %00110111     ; BASIC, KERNAL and I/O (as BASIC runs)
 MEMORY_NO_BASIC = %00110110     ; KERNAL and I/O; RAM under BASIC ($a000-$bfff)
@@ -99,6 +110,26 @@ DICT_PLACE      = $ff00
 ; CONV keeps the place of its modules (conv.r.NAME, conv.w.NAME) next to
 ; it, in the same way.
 MODULE_PLACE    = $ff20
+
+; The splash screen (see show_splash): the file SPLASH is loaded at
+; SPLASH_LOAD, and its picture is put together in the video chip's bank
+; 3, which no tool uses before it begins its work.
+SPLASH_LOAD     = $8000         ; the file's bytes (below the BASIC ROM)
+SPLASH_SCREEN   = $c000         ; the picture's screen (bank 3 + $0000)
+SPLASH_CHARS    = $c800         ; and its characters (bank 3 + $0800)
+SPLASH_VIC_SETUP= %00000010     ; VIC_MEMORY_SETUP for those two
+SPLASH_SCREEN_PAGES = 4         ; the screen's pages, blanked first
+SPLASH_JIFFIES  = 180           ; shown for 3 seconds (or until a key)
+; the file's header (tools/mksplash.py describes the format)
+SPLASH_MAGIC_LEN= 4             ; "SPL" and the version, 1
+SPLASH_BORDER   = 4             ; the border's colour
+SPLASH_BACKGROUND = 5           ; the background's colour
+SPLASH_COUNT    = 6             ; the number of characters (1-255)
+SPLASH_COLUMN   = 7             ; the picture's column,
+SPLASH_ROW      = 8             ; row,
+SPLASH_WIDTH    = 9             ; width
+SPLASH_HEIGHT   = 10            ; and height, in characters
+SPLASH_HEADER_LEN = 11          ; then the characters, their colours, the picture
 
 ;---------------------------------------------------------------- the REU
 REU_REGISTERS   = $df00         ; an REU's registers:
@@ -198,6 +229,10 @@ DOS_WILDCARD    = PET_STAR
 DOS_CHANNEL_OFS = 96            ; "P" names the channel as 96 + secondary address
 NO_COLON        = $ff           ; "no ':' seen" while parsing a name
 
+SA_LOAD_HERE = 0                ; LOAD to the address in X/Y, not the file's
+LOAD_NOT_VERIFY = 0             ; LOAD loads (1 would compare)
+LOAD_NOT_FOUND = 4              ; LOAD's error: no such file (5: no drive)
+
 LF_SRC  = 2                     ; logical files; each uses its own number
 LF_DST  = 3                     ; as the secondary address, except the
 LF_REL  = 4                     ; directory, which must use 0
@@ -263,6 +298,7 @@ STATUS_TEXT_MAX = 39            ; longest drive status we keep
 DIR_LINE_MAX = 63               ; longest directory line we keep
 NUMBER_DIGITS = 8               ; numbers are printed from 8 digits
 SCREEN_WIDTH = 40
+CHAR_BYTES   = 8                ; a character is 8 rows of 8 dots
 COUNT_COLUMN = 18               ; where the line count of a part is printed
 
 ; what check_one_cache finds out about a vi64 cache

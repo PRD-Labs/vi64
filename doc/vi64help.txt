@@ -68,5 +68,11 @@ petscii into the text of other systems
 dec, ibm, sinclair, teletype, unix) and
 back (see readme).
 
-free software: gnu gpl v3 or later,
-no warranty. see copying in the source.
+the tools start with a splash screen,
+the file splash (a key ends it sooner).
+
+(c) 2026 PRD Labs. free software: gnu
+gpl v3 or later, no warranty. see
+copying in the source. the PRD Labs
+name and logo are trademarks, not
+covered by the gpl (see trademarks.md).

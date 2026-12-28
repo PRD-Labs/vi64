@@ -1,6 +1,8 @@
 ; vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
-; Copyright (C) 2026  The vi64 authors
+; Copyright (C) 2026  PRD Labs
 ; SPDX-License-Identifier: GPL-3.0-or-later
+; The PRD Labs name and logo are trademarks, not licensed under the GPL
+; (an additional term under its section 7(e)): see TRADEMARKS.md.
 ;
 ; This program is free software: you can redistribute it and/or modify
 ; it under the terms of the GNU General Public License as published by
@@ -2071,7 +2073,230 @@ start_up
 .is_drive
         sta device
         sta shown_device
+        jmp show_splash         ; the splash screen, if there is one (and return from there)
+
+;---------------------------------------------------------------- splash screen
+; Show the splash screen, if the file SPLASH is on the drive the tool was
+; loaded from: a picture made of characters of its own, shown for three
+; seconds or until a key is pressed (the key is dropped). Without the
+; file, or if it is not a SPLASH file, the tool simply starts.
+; The file is data only (tools/mksplash.py makes it and describes it);
+; it is loaded at SPLASH_LOAD. Its characters go to SPLASH_CHARS, the
+; picture to SPLASH_SCREEN (the rest of that screen shows character 0)
+; and the characters' colours to colour memory, under the blank text
+; screen. Afterwards the video chip, the colours and the screen are as
+; they were.
+!zone show_splash
+show_splash
+.data       = src_ptr           ; (shared pointer) the next byte of the file
+.place      = dst_ptr           ; (shared pointer) where characters go
+.colour     = heap_ptr          ; (shared pointer) where their colours go
+.palette    = word_ptr          ; (shared pointer) the characters' colours
+.left       = scratch_word      ; characters, then rows, still to do
+.column     = scratch_word+1    ; the column in a row; the clock at the start
+        lda KERNAL_MESSAGES
+        pha                     ; (kept on the stack)
+        lda #0
+        sta KERNAL_MESSAGES     ; no "searching for" or "loading"
+        lda #splash_name_end-splash_name
+        ldx #<splash_name
+        ldy #>splash_name
+        jsr KERNAL_SETNAM       ; ROM: the file SPLASH,
+        lda #0
+        ldx device
+        ldy #SA_LOAD_HERE
+        jsr KERNAL_SETLFS       ; ROM: on the tool's drive, to our address
+        lda #LOAD_NOT_VERIFY
+        ldx #<SPLASH_LOAD
+        ldy #>SPLASH_LOAD
+        jsr KERNAL_LOAD         ; ROM: load it
+        stx splash_end          ; where it ends
+        sty splash_end+1
+        tax                     ; (the error, if any)
+        pla
+        sta KERNAL_MESSAGES     ; the messages as they were
+        bcc .check_magic_start  ; loaded
+        cpx #LOAD_NOT_FOUND
+        bne .done               ; no drive: nothing more to do
+        lda #LF_CMD             ; no such file: read the drive's message,
+        sta command_file        ; so that its light stops blinking
+        jmp open_command_channel ; (and return from there)
+.check_magic_start
+        ldx #SPLASH_MAGIC_LEN-1
+        ; the file must start with SPLASH's mark, compared from its end
+.check_magic
+        lda SPLASH_LOAD,x
+        cmp splash_magic,x
+        bne .done               ; not a SPLASH file: no splash screen
+        dex
+        bpl .check_magic        ; the byte before
+        lda SPLASH_LOAD+SPLASH_COUNT
+        beq .done               ; no characters
+        lda SPLASH_LOAD+SPLASH_WIDTH
+        beq .done               ; no width
+        clc
+        adc SPLASH_LOAD+SPLASH_COLUMN
+        bcs .done               ; far too wide
+        cmp #SCREEN_WIDTH+1
+        bcs .done               ; wider than the screen
+        lda SPLASH_LOAD+SPLASH_HEIGHT
+        beq .done               ; no height
+        clc
+        adc SPLASH_LOAD+SPLASH_ROW
+        bcs .done               ; far too high
+        cmp #SCREEN_ROWS+1
+        bcc .copy_chars         ; it fits on the screen
+.done   rts
+        ; the characters, to SPLASH_CHARS
+.copy_chars
+        lda #<(SPLASH_LOAD+SPLASH_HEADER_LEN)
+        sta .data
+        lda #>(SPLASH_LOAD+SPLASH_HEADER_LEN)
+        sta .data+1
+        lda #<SPLASH_CHARS
+        sta .place
+        lda #>SPLASH_CHARS
+        sta .place+1
+        lda SPLASH_LOAD+SPLASH_COUNT
+        sta .left
+        ; copy one character after another
+.copy_char
+        ldy #CHAR_BYTES-1
+        ; its bytes, the last first
+.copy_char_byte
+        lda (.data),y
+        sta (.place),y
+        dey
+        bpl .copy_char_byte     ; the byte before
+        lda #CHAR_BYTES
+        ldx #.place
+        jsr add_to_pointer      ; the next character's place
+        lda #CHAR_BYTES
+        ldx #.data
+        jsr add_to_pointer      ; and its bytes
+        dec .left
+        bne .copy_char          ; more characters
+        lda .data               ; their colours come next,
+        sta .palette
+        lda .data+1
+        sta .palette+1
+        lda SPLASH_LOAD+SPLASH_COUNT
+        ldx #.data
+        jsr add_to_pointer      ; then the picture
+        lda #0
+        tax
+        ; the screen shows character 0 everywhere first
+.blank_screen
+        sta SPLASH_SCREEN,x
+        sta SPLASH_SCREEN+256,x
+        sta SPLASH_SCREEN+512,x
+        sta SPLASH_SCREEN+(SPLASH_SCREEN_PAGES-1)*256,x
+        inx
+        bne .blank_screen       ; until each page is done
+        lda #<SPLASH_SCREEN
+        sta .place
+        lda #>SPLASH_SCREEN
+        sta .place+1
+        lda SPLASH_LOAD+SPLASH_COLUMN
+        ldx #.place
+        jsr add_to_pointer      ; to the picture's column
+        ldy SPLASH_LOAD+SPLASH_ROW
+        beq .rows               ; it starts on the top row
+        ; and down a row at a time to its top
+.down_a_row
+        lda #SCREEN_WIDTH
+        jsr add_to_pointer      ; (X is still .place) one row down
+        dey
+        bne .down_a_row         ; more rows down
+.rows   lda SPLASH_LOAD+SPLASH_HEIGHT
+        sta .left
+        ; the picture, a row at a time
+.picture_row
+        lda .place              ; the same place in colour memory
+        sta .colour
+        lda .place+1
+        clc
+        adc #>(COLOUR_RAM-SPLASH_SCREEN)
+        sta .colour+1
+        ldy #0
+        ; each character of the row, and its colour
+.picture_char
+        lda (.data),y
+        sta (.place),y
+        sty .column
+        tay
+        lda (.palette),y        ; (the character's colour)
+        ldy .column
+        sta (.colour),y
+        iny
+        cpy SPLASH_LOAD+SPLASH_WIDTH
+        bne .picture_char       ; more in the row
+        tya
+        ldx #.data
+        jsr add_to_pointer      ; past the row in the file
+        lda #SCREEN_WIDTH
+        ldx #.place
+        jsr add_to_pointer      ; and one row down
+        dec .left
+        bne .picture_row        ; more rows
+        lda .data               ; the file must end there
+        cmp splash_end
+        bne .wrong_length       ; it does not: no splash screen
+        lda .data+1
+        cmp splash_end+1
+        beq .show               ; it does
+.wrong_length
         rts
+        ; show it
+.show   lda VIC_MEMORY_SETUP
+        sta splash_vic_setup    ; (the video chip as it was)
+        lda VIC_BORDER
+        sta splash_border
+        lda VIC_BACKGROUND
+        sta splash_background
+        lda SPLASH_LOAD+SPLASH_BORDER
+        sta VIC_BORDER
+        lda SPLASH_LOAD+SPLASH_BACKGROUND
+        sta VIC_BACKGROUND
+        lda CIA2_PORT_A
+        and #255-VIC_BANK_BITS
+        sta CIA2_PORT_A         ; the video chip looks at bank 3,
+        lda #SPLASH_VIC_SETUP
+        sta VIC_MEMORY_SETUP    ; at the picture
+        lda JIFFY_LOW
+        sta .column             ; (the time now)
+        ; wait until the time is up or a key is pressed
+.wait   lda KEYS_WAITING
+        bne .key                ; a key: enough
+        lda JIFFY_LOW
+        sec
+        sbc .column
+        cmp #SPLASH_JIFFIES
+        bcc .wait               ; not long enough yet
+        bcs .over               ; (always taken) time is up
+.key    lda #0
+        sta KEYS_WAITING        ; the keys are not meant for the tool
+.over   lda CIA2_PORT_A
+        ora #VIC_BANK_BITS
+        sta CIA2_PORT_A         ; back to bank 0,
+        lda splash_vic_setup
+        sta VIC_MEMORY_SETUP    ; the text screen
+        lda splash_border
+        sta VIC_BORDER          ; and its colours
+        lda splash_background
+        sta VIC_BACKGROUND
+        lda #PET_CLEAR
+        jmp KERNAL_CHROUT       ; ROM: clear it again, colour memory too (and return from there)
+
+; Add A to the pointer in zero page at X.
+!zone add_to_pointer
+add_to_pointer
+        clc
+        adc 0,x
+        sta 0,x
+        bcc .done               ; no carry
+        inc 1,x
+.done   rts
 
 ; Leave the program from wherever it is: clean up, close the files and
 ; return to BASIC.
@@ -2148,6 +2373,10 @@ m_stopped   !pet PET_RETURN, "stopped.", PET_RETURN, 0
 m_read_error
             !pet "read error: ", 0
 vi64_magic  !pet "vi64"         ; how every vi64 cache header starts
+splash_name !pet "splash"       ; the splash screen's file
+splash_name_end
+splash_magic !pet "spl"         ; how a SPLASH file starts: "SPL" (as PETSCII
+            !byte 1             ; letters) and the version
 
 common_end
 ;---------------------------------------------------------------- variables
@@ -2230,4 +2459,8 @@ name_max      = work_started+1  ; the longest name parse_file_spec accepts
 name_optional = name_max+1      ; parse_file_spec accepts a prefix alone
 device_given  = name_optional+1 ; parse_file_spec found "#drive"
 scanning_parts= device_given+1  ; scan_directory looks for the parts (else the file)
-vars_end      = scanning_parts+1
+splash_end    = scanning_parts+1 ; 2: where the SPLASH file ends in memory
+splash_vic_setup = splash_end+2 ; the video chip's set-up before the splash screen,
+splash_border = splash_vic_setup+1 ; the border's colour
+splash_background = splash_border+1 ; and the background's
+vars_end      = splash_background+1

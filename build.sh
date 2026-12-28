@@ -1,7 +1,9 @@
 #!/bin/sh
 # vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
-# Copyright (C) 2026  The vi64 authors
+# Copyright (C) 2026  PRD Labs
 # SPDX-License-Identifier: GPL-3.0-or-later
+# The PRD Labs name and logo are trademarks, not licensed under the GPL
+# (an additional term under its section 7(e)): see TRADEMARKS.md.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -19,7 +21,7 @@
 
 # builds out/vi64.asm (single file), out/vi64.prg, out/vi64help.seq, out/vi64.d64,
 # and the companion tools out/slice.prg, out/splice.prg, out/spell.prg, out/dict.prg,
-# out/conv.prg
+# out/conv.prg, and out/splash.prg (the splash screen, from brand/splash.png)
 
 cd "$(dirname "$0")"
 mkdir -p out
@@ -134,5 +136,13 @@ if [ -f out/spell.asm ]; then
 fi
 extra=""
 for t in spell dict conv; do [ -f out/$t.prg ] && extra="$extra out/$t.prg:$t:prg"; done
+# the splash screen the tools show as they start: PRD Labs' logo, which is
+# not under the GPL (see TRADEMARKS.md). Without brand/splash.png the disk
+# has no SPLASH file, and the tools start without a splash screen.
+rm -f out/splash.prg
+if [ -f brand/splash.png ]; then
+  python3 tools/mksplash.py brand/splash.png out/splash.prg > /dev/null || exit 1
+  extra="$extra out/splash.prg:splash:prg"
+fi
 for m in $CONV_MODULES; do for k in r w; do extra="$extra out/conv.$k.$m.prg:conv.$k.$m:prg"; done; done
 python3 tools/mkd64.py out/vi64.d64 "vi64 v1" "64" out/vi64.prg:vi64:prg out/vi64help.seq:vi64help:seq out/slice.prg:slice:prg out/splice.prg:splice:prg $extra

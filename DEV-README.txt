@@ -35,6 +35,9 @@ tests/test_spell.py  SPELL and DICT, on one simulated C64 (the dictionary's plac
 tests/test_conv.py   CONV against tools/convref.py: every format pair, the
                    readers' odd cases, real geoWrite documents read with U1
                    from the simulated disk's blocks, CVT files taken apart
+tests/test_splash.py the tools' splash screen (the simulator notes the video
+                   chip at every jiffy: c64sim's vic_samples), good and bad
+                   SPLASH files, and vi64's coloured copyright line
 src/tools/         SLICE and SPLICE: t_head.asm (definitions) + slice.asm or
                    splice.asm + t_common.asm (shared routines, variables);
                    build.sh joins them into out/slice.asm and out/splice.asm.
@@ -50,13 +53,19 @@ src/tools/         SLICE and SPLICE: t_head.asm (definitions) + slice.asm or
                    conv.r.NAME (at READER_AREA) and conv.w.NAME (at
                    WRITER_AREA); it checks each fits its area
 doc/vi64help.txt   source of the VI64HELP file on the disk
+tools/mksplash.py  makes the SPLASH file (the tools' splash screen) from a
+                   320x200 PNG; its docstring describes the file
+brand/             PRD Labs' logo and brand/splash.png: NOT under the GPL
+                   (TRADEMARKS.md). Keep the logo out of the code: the
+                   tools load SPLASH as data, and build without brand/
 doc/manual_src.txt source of out/vi64-manual.txt, the plain-text manual
                    (tools/mkmanual.py: lines of at most 39 characters,
                    only characters that paste safely into VICE)
 
 ./build.sh       -> out/vi64.asm, out/vi64.prg, out/vi64.d64 (with SLICE, SPLICE,
-                   SPELL, DICT, CONV and its modules), out/slice.prg, out/splice.prg,
-                   out/spell.prg, out/dict.prg, out/conv.prg, out/conv.[rw].NAME.prg
+                   SPELL, DICT, CONV and its modules, and SPLASH), out/slice.prg,
+                   out/splice.prg, out/spell.prg, out/dict.prg, out/conv.prg,
+                   out/conv.[rw].NAME.prg, out/splash.prg
                    (and the test build out/spell_small.prg)
 With real ACME instead:  acme out/vi64.asm  (and acme out/slice.asm ... out/conv.asm)
 
@@ -90,12 +99,16 @@ unless tools/asmlint.py passes and the comments are lined up
 python3 tools/asmlint.py src/*.asm src/tools/*.asm   check the rules
 python3 tools/asmfmt.py src/*.asm src/tools/*.asm    line up the comments
 
-License: GPL-3.0-or-later (COPYING). Every source file starts with the GPL
-notice and an SPDX-License-Identifier line; put the same block at the top of
-any new file (";" comments in .asm, "#" in Python and shell, after a "#!").
+License: GPL-3.0-or-later (COPYING), copyright PRD Labs. Every source file
+starts with the GPL notice, an SPDX-License-Identifier line and two lines
+saying that the GPL grants no rights to the PRD Labs name and logo (an
+additional term under GPL section 7(e); TRADEMARKS.md). Put the same block
+at the top of any new file (";" comments in .asm, "#" in Python and shell,
+after a "#!").
 
 Contributions: you keep the copyright on what you contribute and license it
-under GPL-3.0-or-later; there is no copyright assignment. "The vi64 authors"
-in the notices means all contributors. Releasing vi64 under a different
-license needs the consent of every contributor whose work is in it (later
-GNU GPL versions are already allowed by "or any later version").
+under GPL-3.0-or-later; there is no copyright assignment. Add your own
+copyright line under PRD Labs' in the files you change. Releasing vi64
+under a different license needs the consent of PRD Labs and every other
+contributor whose work is in it (later GNU GPL versions are already allowed
+by "or any later version").

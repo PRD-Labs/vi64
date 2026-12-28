@@ -1,6 +1,8 @@
 ; vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
-; Copyright (C) 2026  The vi64 authors
+; Copyright (C) 2026  PRD Labs
 ; SPDX-License-Identifier: GPL-3.0-or-later
+; The PRD Labs name and logo are trademarks, not licensed under the GPL
+; (an additional term under its section 7(e)): see TRADEMARKS.md.
 ;
 ; This program is free software: you can redistribute it and/or modify
 ; it under the terms of the GNU General Public License as published by
@@ -71,6 +73,7 @@ TEXT_COLOR     = $0286          ; the colour the KERNAL prints in (COLOR)
 KEY_REPEAT     = $028a          ; which keys repeat when held (RPTFLAG)
 NMI_VECTOR     = $0318          ; where the RESTORE key's interrupt goes (NMINV)
 VIC_MEMORY_SETUP = $d018        ; where the video chip finds screen and characters
+VIC_BACKGROUND = $d021          ; the background's colour (the top 4 bits read as 1s)
 CPU_NMI_VECTOR = $fffa          ; the processor's own vectors, in the RAM under
 CPU_IRQ_VECTOR = $fffe          ; the KERNAL while that ROM is switched off
 
@@ -108,6 +111,11 @@ REU_TEST_PATTERN2 = %10100101   ; only an REU keeps them
 ;---------------------------------------------------------------- screen
 SCREEN  = $0400                 ; screen memory
 COLOR_RAM = $d800               ; colour memory
+COLOR_BITS = %00001111          ; a colour is 4 bits
+COLOR_LIGHTER = %00001000       ; this bit makes red, green and blue lighter
+COLOR_RED   = 2                 ; the colours of the P, R and D in PRD Labs'
+COLOR_GREEN = 5                 ; logo
+COLOR_BLUE  = 6
 SCREEN_WIDTH = 40
 SCREEN_ROWS = 25
 TEXT_ROWS = 23                  ; text rows on screen (rows 1-23)

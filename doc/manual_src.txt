@@ -19,7 +19,7 @@ Load and run it like any program:
 > LOAD"VI64",8
 > RUN
 
-vi64 uses the drive it was loaded from. The start screen shows the drive, whether an REU was found, and a file: prompt at the bottom. Type one of these and press RETURN:
+vi64 uses the drive it was loaded from. The start screen shows the copyright line, with the P, R and D of PRD Labs in red, green and blue, the drive, whether an REU was found, and a file: prompt at the bottom. Type one of these and press RETURN:
 
 > readme       open README
 > 3:readme     README on partition 3
@@ -301,6 +301,10 @@ The figures are the most that fits on an empty disk or partition with only the f
 - A change to many lines keeps the old lines for undo, up to 512, until the next change. On a nearly full disk a big :%s can run out of room even though the file fits.
 - An REU changes the speed, not these figures.
 
+# The splash screen
+
+SLICE, SPLICE, SPELL, DICT and CONV start with a splash screen, PRD Labs' logo, if the file SPLASH is on their drive. It stays for three seconds; a key ends it sooner and is not passed on. Without SPLASH the tools start at once. Delete SPLASH to start without it, or make your own with tools/mksplash.py (see the README).
+
 # Slice and splice
 
 Two small programs on the vi64 disk cut a big SEQ file into parts and join the parts back together. Use them to edit a file that is too long for vi64, or too big for the disk, one part at a time.
@@ -508,4 +512,6 @@ Answer with a drive and/or a place, such as #9 or //tools/:, and CONV keeps the 
 
 # License
 
-vi64, SLICE, SPLICE, SPELL, DICT and CONV: copyright (C) 2026 the vi64 authors. They are free software: you can redistribute them and change them under the terms of the GNU General Public License, version 3 or (at your option) any later version. They come with NO WARRANTY. The full license is in the file COPYING that comes with the source.
+vi64, SLICE, SPLICE, SPELL, DICT and CONV: copyright (C) 2026 PRD Labs. They are free software: you can redistribute them and change them under the terms of the GNU General Public License, version 3 or (at your option) any later version. They come with NO WARRANTY. The full license is in the file COPYING that comes with the source.
+
+The PRD Labs name and logo are trademarks of PRD Labs. The GPL grants no rights to them. The logo is only in the SPLASH file, which is not under the GPL: you may pass it on unchanged with unchanged copies of the programs. See TRADEMARKS.md in the source.

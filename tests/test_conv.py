@@ -1,6 +1,8 @@
 # vi64 - a vi-style screen editor for the Commodore 64, with SLICE and SPLICE
-# Copyright (C) 2026  The vi64 authors
+# Copyright (C) 2026  PRD Labs
 # SPDX-License-Identifier: GPL-3.0-or-later
+# The PRD Labs name and logo are trademarks, not licensed under the GPL
+# (an additional term under its section 7(e)): see TRADEMARKS.md.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -49,7 +51,8 @@ def Drive(dev=8, modules=True):
 
 
 def loads(d):
-    return [l[1] for l in d.log if l[0] == 'load']
+    """the modules loaded (each start also looks for SPLASH: see test_splash.py)"""
+    return [l[1] for l in d.log if l[0] == 'load' and l[1] != P('splash')]
 
 # The tests name formats by convref's letters (FORMATS) and a format's
 # option by its answer ("1" for the first); CONV asks for them by system
